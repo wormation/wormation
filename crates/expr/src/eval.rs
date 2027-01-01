@@ -55,8 +55,26 @@ fn end_item(items: &[Value], last: bool) -> &Value {
     (if last { items.last() } else { items.first() }).unwrap_or(&NULL)
 }
 
+fn kv_key<'a>(expr: &'a Expr<'_>) -> Result<&'a str, ExprError> {
+    if let Expr::Call("kv", None, args) = expr
+        && let [Expr::Literal(Value::String(key))] = args.as_slice()
+    {
+        return Ok(key);
+    }
+    Err(invalid(
+        "kv() needs one literal string key. For computed keys use KV Store → Get.",
+    ))
+}
+
 pub fn collect_refs(expression: &str, nodes: &mut NodeReferences) -> Result<(), ExprError> {
     fn visit(expr: &Expr<'_>, nodes: &mut NodeReferences) -> Result<(), ExprError> {
+        if matches!(expr, Expr::Call("kv", _, _)) {
+            nodes.kv.insert(kv_key(expr)?.into());
+            if nodes.kv.len() > 32 {
+                return Err(ExprError::Limit("at most 32 distinct KV keys per node"));
+            }
+            return Ok(());
+        }
         if let Expr::Call("linked", Some(receiver), args) = expr
             && args.is_empty()
             && let Some(id) = node_ref(receiver)?
@@ -100,7 +118,7 @@ pub fn collect_refs(expression: &str, nodes: &mut NodeReferences) -> Result<(), 
         }
         Ok(())
     }
-    if expression.contains('$') {
+    if expression.contains('$') || expression.contains("kv") {
         visit(&parser::parse(expression)?, nodes)?;
     }
     Ok(())
@@ -325,6 +343,15 @@ impl<'a> Eval<'a, '_, '_> {
             Expr::If(condition, yes, no) => {
                 let condition = self.evaluate(condition)?;
                 return self.evaluate(if truthy(&condition) { yes } else { no });
+            }
+            Expr::Call("kv", _, _) => {
+                let key = kv_key(expression)?;
+                let value = self
+                    .scope
+                    .kv
+                    .and_then(|m| m.get(key))
+                    .ok_or_else(|| invalid("kv() unavailable in this context"))?;
+                return self.copy(value);
             }
             Expr::Call(name, receiver, args) => {
                 if matches!(*name, "mapBy" | "filterBy" | "findBy") {

@@ -57,6 +57,7 @@ export const navigation: readonly NavigationEntry[] = [
   { to: '/approvals', label: 'Approvals', icon: ClipboardCheck, visible: (auth) => auth.operator, group: 'primary', section: 'run' },
   { to: '/chat', label: 'Chat', icon: MessageSquare, visible: (auth) => auth.operator, group: 'primary', section: 'run' },
   { to: '/tables', label: 'Tables', icon: Table2, visible: () => true, group: 'primary', section: 'data' },
+  { to: '/kv-store', label: 'KV', icon: Braces, visible: () => true, group: 'primary', section: 'data' },
   { to: '/dashboards', label: 'Dashboards', icon: LayoutDashboard, visible: () => true, group: 'primary', section: 'data' },
   { to: '/ai', label: 'AI', icon: Bot, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
   { to: '/credentials', label: 'Credentials', icon: KeyRound, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },

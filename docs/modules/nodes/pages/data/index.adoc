@@ -9,6 +9,7 @@
 * xref:nodes:data/faker.adoc[Faker] (`core.faker`)
 * xref:nodes:data/html-to-markdown.adoc[HTML to Markdown] (`core.htmlToMarkdown`)
 * xref:nodes:data/internal-table.adoc[Internal Table] (`core.internal_table`)
+* xref:nodes:data/kv-store.adoc[KV Store] (`core.kvStore`)
 * xref:nodes:data/limit.adoc[Limit] (`core.limit`)
 * xref:nodes:data/lorem-ipsum.adoc[Lorem Ipsum] (`core.loremIpsum`)
 * xref:nodes:data/map-fields.adoc[Map Fields] (`core.mapFields`)

@@ -90,7 +90,7 @@ import { type AssistantEntry, editorAssistant, expressionDraft } from './assista
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
 import { connectedOnSide, copyGraph, duplicateGraph, EditorHistory, type IdChange, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
-import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isCallbackTrigger, isDatabaseNode, isPlugin, LINK_IN, LINK_OUT, outputPorts, parameterExpression, ROW_EXISTS_LOOP_HINT, rowExistsBranches, rowExistsFilterVersion, setParameterExpression, supportsRowExistsFilter } from './schema'
+import { type Config, DRAG_TYPE, bypassPort, defaultConfig, existsLoopHint, hasLocalExistsPorts, hasRuntimePorts, inputPorts, isCallbackTrigger, isPlugin, LINK_IN, LINK_OUT, outputPorts, parameterExpression, rowExistsBranches, rowExistsFilterVersion, setParameterExpression, supportsRowExistsFilter } from './schema'
 import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
 import { type QuickAddLink, type XY, inputPortFree, outputKey, overlaps, placeAtPoint, quickAddConnection, quickAddKey } from './quickAdd'
@@ -962,7 +962,7 @@ function moveIntoFrame(id: string) {
   }
   if (target?.data.type === LOOP && (typeOf(id)?.trigger || node.data.type === 'core.note'
     || !inputPorts(typeOf(id), node.data.config).includes('main') || !outputPorts(typeOf(id), node.data.config, undefined, node.data.runtimePorts).includes('main'))) {
-    toast.error(rowExistsBranches(node.data.type, node.data.config) ? ROW_EXISTS_LOOP_HINT : 'Choose a step with a main input and output.')
+    toast.error(rowExistsBranches(node.data.type, node.data.config) ? existsLoopHint(node.data.type) : 'Choose a step with a main input and output.')
     arrange()
     return
   }
@@ -2011,17 +2011,16 @@ async function updateConfig(config: Config) {
   const reroute = previous === 'exists' && config.operation === 'exists'
     && (data.config.existsOutput ?? 'branches') !== (config.existsOutput ?? 'branches')
   const toggle = table && (type.behaviorVersion ?? 1) >= 2 && list && data.config.pagination !== config.pagination
-  // SQL editors can start with an incomplete table or predicate. Only
-  // inspect a SQL transition if it could discard an existing output.
-  const sqlTransition = isDatabaseNode(type?.type) && (reroute || previous !== config.operation
+  // Inspect incomplete SQL or KV configurations only if an output could be lost.
+  const existsTransition = hasLocalExistsPorts(type?.type) && (reroute || previous !== config.operation
     && (previous === 'exists' || config.operation === 'exists'))
-  const proposed = sqlTransition ? outputPorts(type, config, data.settings) : []
+  const proposed = existsTransition ? outputPorts(type, config, data.settings) : []
   const owner = boundLoop(id)
   const losesBinding = owner && !preset(id, { ...data, config }, table
     ? ((data.behaviorVersion ?? 1) === 1 || config.pagination === true ? ['page'] : [])
     : outputPorts(type, config, undefined, data.runtimePorts))?.targets.includes(String(owner.data.config.target))
   const inspect = losesBinding || table && (toggle || reroute || (previous ?? 'list') !== (config.operation ?? 'list'))
-    || sqlTransition && (edges.value.some(e => e.source === id && !proposed.includes(port(e.sourceHandle)))
+    || existsTransition && (edges.value.some(e => e.source === id && !proposed.includes(port(e.sourceHandle)))
       || Object.keys(parseConfig(data.pinData || '{}')).some(key => !proposed.includes(key)))
   if (hasRuntimePorts(type) && !inspect) {
     if (type?.type === 'ai.decide' || type?.type === 'ai.yesNo') {

@@ -58,6 +58,56 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
     let writer = ().serve(transport(writer)).await.unwrap();
     let outsider = ().serve(transport(outsider)).await.unwrap();
     let advertised = reader.list_tools(None).await.unwrap();
+    assert!(!advertised.tools.iter().any(|t| t.name.contains("_kv_")));
+    let kv_token = issue(&owner, "Key editor", [Scope::KvRead, Scope::KvWrite].into()).await;
+    let keys = ().serve(transport(kv_token)).await.unwrap();
+    let args = json!({"key":"orders.pageSize","live":false});
+    let set = || {
+        tool(
+            "set_kv_key",
+            json!({"key":"orders.pageSize","live":false,"value_json":"50"}),
+        )
+    };
+    assert!(
+        writer
+            .call_tool(set())
+            .await
+            .tool_error()
+            .to_string()
+            .contains("kv:read")
+    );
+    let created = keys
+        .call_tool(set())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let entry = keys
+        .call_tool(tool("get_kv_key", args.clone()))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(entry["value"], 50);
+    assert_eq!(entry["metadata"]["revision"], created["revision"]);
+    assert_eq!(
+        wormation_app::kv::get(&pool, owner.tenant_id, false, "orders.pageSize")
+            .await
+            .unwrap()
+            .value,
+        50
+    );
+    let page = keys
+        .call_tool(tool("list_kv_keys", json!({"live":false})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["entries"][0], entry["metadata"]);
+    let mut delete = args;
+    delete["revision"] = created["revision"].clone();
+    keys.call_tool(tool("delete_kv_key", delete)).await.unwrap();
+    keys.cancel().await.unwrap();
     let row_list = advertised
         .tools
         .iter()

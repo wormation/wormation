@@ -11,7 +11,7 @@ const previousEdit = [...inspect, 'create_flow', 'patch_flow', 'update_flow_tags
 const edit = [...previousEdit, 'compile_grpc_definition'].sort()
 const runs = ['list_runs', 'list_executions', 'get_execution_statistics', 'get_run', 'list_run_trace', 'list_run_logs', 'get_node_data']
 const allScopes = ['flows:read', 'flows:write', 'flows:purge', 'runs:read', 'runs:execute',
-  'credentials:read', 'admin', 'tables:read', 'tables:write', 'tables:manage', 'dashboards:read', 'dashboards:write']
+  'credentials:read', 'admin', 'tables:read', 'tables:write', 'tables:manage', 'dashboards:read', 'dashboards:write', 'kv:read', 'kv:write']
 
 function tokens(value: unknown) {
   if (!value || typeof value !== 'object'
@@ -74,7 +74,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   const call = (name: string, args: Record<string, unknown>) => request.post('/mcp', {
     headers, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
   })
-  for (const name of ['discard_package_draft', 'list_package_deployments', 'review_package_update', 'update_package']) {
+  for (const name of ['discard_package_draft', 'list_package_deployments', 'review_package_update', 'update_package', 'get_kv_key', 'set_kv_key']) {
     expect(await (await call(name, {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   }
   expect(await (await call('get_data_flow_map', {})).json()).toMatchObject({ result: { structuredContent: { flows: expect.any(Array) } } })
@@ -175,8 +175,9 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(157)
+  expect(all).toHaveLength(161)
   expect(all).toEqual(expect.arrayContaining([
+    'list_kv_keys', 'get_kv_key', 'set_kv_key', 'delete_kv_key',
     'review_built_in_upgrade', 'apply_built_in_upgrade', 'review_package_dependencies', 'clean_up_package_executions',
     'get_ai_overview', 'list_used_models', 'list_ai_model_references', 'get_ai_usage_details',
   ]))

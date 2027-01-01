@@ -23,7 +23,17 @@ fn author_access<'a>(
     access: store::Access,
 ) -> crate::Result<store::Access> {
     let mut required = store::Access::None;
-    for node in nodes.filter(|node| node.kind == KIND) {
+    let mut kv_read = false;
+    let mut kv_write = false;
+    for node in nodes {
+        let kv = node.kind == wormation_engine::state::KV_KIND;
+        let keys = wormation_expr::kv_references(&node.kind, &node.config)
+            .map_err(|e| crate::Error::Invalid(e.to_string()))?;
+        kv_read |= kv || !keys.is_empty();
+        kv_write |= kv && matches!(node.config["operation"].as_str(), Some("set" | "delete"));
+        if node.kind != KIND {
+            continue;
+        }
         let writes = serde_json::from_value::<Operation>(node.config["operation"].clone())
             .is_ok_and(Operation::writes);
         if !access.permits(writes) {
@@ -39,7 +49,14 @@ fn author_access<'a>(
             required = store::Access::Read;
         }
     }
-    Ok(required)
+    if kv_read && !access.permits_kv(kv_write) {
+        return Err(crate::Error::Permission(if kv_write {
+            "KV Store changes require kv:read and kv:write"
+        } else {
+            "KV Store reads require kv:read"
+        }));
+    }
+    Ok(required.with_kv(kv_read, kv_write))
 }
 
 pub async fn diagnostics(
@@ -119,12 +136,13 @@ pub async fn check_execution_scope(
     scope: Option<&HashSet<&str>>,
 ) -> crate::Result<store::Access> {
     let nodes = || {
-        definition.nodes.iter().filter(|node| {
-            node.kind == KIND && scope.is_none_or(|scope| scope.contains(node.id.as_str()))
-        })
+        definition
+            .nodes
+            .iter()
+            .filter(|node| scope.is_none_or(|scope| scope.contains(node.id.as_str())))
     };
     let required = author_access(nodes(), access)?;
-    if required == store::Access::None {
+    if !required.permits(false) {
         return Ok(required);
     }
     let mut tx = pool.begin().await?;

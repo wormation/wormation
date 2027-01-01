@@ -3,7 +3,7 @@ import { FlowSchema, type Flow, type NodeType, FlowEdgeSchema, FlowNodeSchema } 
 import { nextNodeId, parseConfig } from './convert'
 import { duplicateGraph } from './editorCommands'
 import { LOOP } from './frames'
-import { LINK_OUT, ROW_EXISTS_LOOP_HINT, rowExistsBranches } from './schema'
+import { LINK_OUT, existsLoopHint, rowExistsBranches } from './schema'
 
 export const executeFlow = 'core.executeFlow'
 export const loopDefaults = { mode: 'batches', batchSize: 1, batchFailure: 'stop', collectResults: false }
@@ -126,7 +126,8 @@ export function wrapLoop(parent: Flow, ids: Set<string>, loop: NodeType): Flow {
   const incoming = parent.edges.filter(e => !ids.has(e.from) && ids.has(e.to))
   const exiting = parent.edges.filter(e => ids.has(e.from) && !ids.has(e.to) && e.fromPort !== 'body')
   const inner = parent.edges.filter(e => ids.has(e.from) && ids.has(e.to))
-  if (selected.some(n => rowExistsBranches(n.type, parseConfig(n.configJson)))) throw new Error(ROW_EXISTS_LOOP_HINT)
+  const branching = selected.find(n => rowExistsBranches(n.type, parseConfig(n.configJson)))
+  if (branching) throw new Error(existsLoopHint(branching.type))
   const first = chainStart(parent, selected, incoming, inner, exiting)
   const id = nextNodeId(LOOP, parent.nodes.map(n => n.id))
   return create(FlowSchema, {

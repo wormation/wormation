@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package wormation.v1;
+
+service KvService {
+  rpc ListKeys(ListKeysRequest) returns (ListKeysResponse);
+  rpc GetKey(GetKeyRequest) returns (GetKeyResponse);
+  rpc SetKey(SetKeyRequest) returns (SetKeyResponse);
+  rpc DeleteKey(DeleteKeyRequest) returns (DeleteKeyResponse);
+}
+
+message KvMetadata {
+  string key = 1;
+  string kind = 2;
+  uint32 bytes = 3;
+  string writer = 4;
+  string updated_at = 5;
+  string expires_at = 6;
+  string revision = 7;
+}
+
+message ListKeysRequest {
+  bool live = 1;
+  string prefix = 2;
+  string after = 3;
+  uint32 limit = 4;
+}
+message ListKeysResponse {
+  repeated KvMetadata entries = 1;
+  string next = 2;
+}
+message GetKeyRequest {
+  bool live = 1;
+  string key = 2;
+}
+message GetKeyResponse {
+  KvMetadata metadata = 1;
+  string value_json = 2;
+}
+message SetKeyRequest {
+  bool live = 1;
+  string key = 2;
+  string value_json = 3;
+  // Empty only on create.
+  string revision = 4;
+  // Omit both expiry fields to remove the deadline.
+  optional uint32 ttl_seconds = 5;
+  bool preserve_expiry = 6;
+}
+message SetKeyResponse {
+  string revision = 1;
+}
+message DeleteKeyRequest {
+  bool live = 1;
+  string key = 2;
+  string revision = 3;
+}
+message DeleteKeyResponse {}

@@ -84,6 +84,12 @@ pub enum Access {
     None,
     Read,
     Write,
+    KvRead,
+    ReadAndKvRead,
+    WriteAndKvRead,
+    KvWrite,
+    ReadAndKvWrite,
+    WriteAndKvWrite,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -93,10 +99,18 @@ pub struct Authority {
 }
 
 impl Access {
+    // The existing snapshot column travels with drafts, published versions,
+    // listeners and child runs. Preserve 0..2 as table-only permissions.
     pub fn from_code(code: i16) -> Self {
         match code {
             1 => Self::Read,
             2 => Self::Write,
+            3 => Self::KvRead,
+            4 => Self::ReadAndKvRead,
+            5 => Self::WriteAndKvRead,
+            6 => Self::KvWrite,
+            7 => Self::ReadAndKvWrite,
+            8 => Self::WriteAndKvWrite,
             _ => Self::None,
         }
     }
@@ -106,15 +120,34 @@ impl Access {
             Self::None => 0,
             Self::Read => 1,
             Self::Write => 2,
+            Self::KvRead => 3,
+            Self::ReadAndKvRead => 4,
+            Self::WriteAndKvRead => 5,
+            Self::KvWrite => 6,
+            Self::ReadAndKvWrite => 7,
+            Self::WriteAndKvWrite => 8,
         }
     }
 
     pub fn permits(self, write: bool) -> bool {
-        match self {
-            Self::None => false,
-            Self::Read => !write,
-            Self::Write => true,
-        }
+        self.code() % 3 >= if write { 2 } else { 1 }
+    }
+
+    pub fn with_kv(self, read: bool, write: bool) -> Self {
+        Self::from_code(
+            self.code() % 3
+                + if !read {
+                    0
+                } else if write {
+                    6
+                } else {
+                    3
+                },
+        )
+    }
+
+    pub fn permits_kv(self, write: bool) -> bool {
+        self.code() / 3 >= if write { 2 } else { 1 }
     }
 }
 

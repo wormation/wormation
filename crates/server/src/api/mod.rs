@@ -11,6 +11,7 @@ mod flow_package;
 mod flow_watch;
 #[cfg(test)]
 mod history_tests;
+mod kv;
 mod node_updates;
 mod notifications;
 mod plugin;
@@ -19,6 +20,8 @@ mod run;
 mod search;
 mod system;
 mod table;
+pub use kv::KvApi;
+pub use pb::kv_service_server::KvServiceServer;
 mod team;
 mod trigger_sample;
 mod version;

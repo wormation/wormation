@@ -3,6 +3,7 @@ import { expect, type Page, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { type Flow, FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { KvService } from '../src/gen/wormation/v1/kv_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 import { InternalColumnKind as Kind } from '../src/gen/wormation/v1/table_pb'
 import { tableFixture } from './tables'
@@ -31,6 +32,54 @@ async function choose(page: Page, field: string, option: string) {
   await page.locator(field).click()
   await page.getByRole('option', { name: option, exact: true }).click()
 }
+
+test('Key Exists protects branch connections and filters missing keys in a loop', async ({ page, baseURL }) => {
+  const transport = createTestTransport(baseURL ?? '')
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await createClient(AuthService, transport).login(account)
+  const auth = { headers: { Authorization: `Bearer ${token}` } }
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  await createClient(KvService, transport).setKey({ key: 'seen:A', valueJson: 'null' }, auth)
+  const kv = { type: 'core.kvStore', behaviorVersion: 1, x: 310 }
+  const key = 'seen:{{ $json.id }}'
+  const { flow } = await flows.saveFlow({ flow: {
+    name: 'Check imported keys', nodes: [start,
+      { ...kv, id: 'check', name: 'Seen before', configJson: JSON.stringify({ operation: 'exists', key }) },
+      { id: 'seen', type: 'core.noop', x: 560, configJson: '{}' },
+      { id: 'each', type: 'core.loop', behaviorVersion: 2, x: 260, y: 300, configJson: '{"mode":"forEach","batchSize":1}' },
+      { ...kv, id: 'inner', name: 'New orders', y: 366, configJson: JSON.stringify({ operation: 'get', key }) },
+    ],
+    edges: [{ from: 'start', to: 'check' }, { from: 'check', fromPort: 'true', to: 'seen' },
+      { from: 'start', to: 'each' }, { from: 'each', fromPort: 'body', to: 'inner' }],
+  } }, auth)
+  if (!flow) throw Error('Missing flow')
+  await page.goto(`/flows/${flow.id}`)
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await openNode(page, 'Seen before')
+  await expect(page.locator('#check-resultField')).toHaveCount(0)
+  await expect(page.locator('#check-existsOutput')).toContainText('True and false')
+  await choose(page, '#check-existsOutput', 'Filter')
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText('true → seen')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('#check-existsOutput')).toContainText('True and false')
+  await openNode(page, 'New orders')
+  await choose(page, '#inner-operation', 'Key Exists')
+  await expect(page.locator('#inner-existsOutput')).toContainText('Filter')
+  await choose(page, '#inner-passWhen', 'Key does not exist')
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  const { flow: draft } = await flows.getFlow({ id: flow.id }, auth)
+  expect(config(draft, 'inner')).toMatchObject({ operation: 'exists', existsOutput: 'filter', passWhen: 'notExists' })
+  const { runId } = await runs.startRun({ flowId: flow.id, draft, inputJson: '[{"id":"A"},{"id":"B","kv":7}]' }, auth)
+  await expect.poll(async () => (await runs.getRun({ runId }, auth)).state?.run?.status).toBe('succeeded')
+  const { itemsJson } = await runs.getNodeData({ runId, nodeId: 'each', side: DataSide.OUTPUT }, auth)
+  expect(JSON.parse(itemsJson)).toEqual([{ id: 'B', kv: 7 }])
+})
 
 test('filter orders by Row Exists inside a loop', async ({ page, baseURL }) => {
   const table = await tableFixture(page, baseURL, 'Imported orders', [['Order', Kind.TEXT]], [{ Order: 'A' }])

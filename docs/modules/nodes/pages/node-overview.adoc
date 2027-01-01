@@ -324,6 +324,11 @@ files in the current run.
 |Process each element of an array or each entry of an object separately.
 |Expands an array into individual items; v2 also splits the entries of an object and keeps their keys; configurable output field; can carry over other fields from the original item.
 
+|*KV Store* +
+`core.kvStore`
+|Share a setting or cached result across workflows.
+|Get, Set or Delete one key per input item. Use Key Exists to branch or filter unchanged items. Read a literal key with `{{ kv('orders.pageSize') }}`.
+
 |*Stack* +
 `core.stack`
 |Save temporary JSON while other steps replace their inputs.

@@ -1,7 +1,7 @@
 import type { GuideArticle } from '../topics'
 
 export default {
-  intro: 'Browse tenant tables that you can use both in the Admin UI and from an Internal Table node in a workflow.',
+  intro: 'Browse tenant tables that you can use both in the Admin UI and from an Internal Table node in a workflow. To look up a shared setting by key, open KV.',
   sections: [
     { title: 'Find tables and folders', steps: [
       'Use Folders to browse the directory and expand a folder to see what it contains. Tables without a folder appear under Unfiled.',

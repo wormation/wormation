@@ -1,10 +1,10 @@
-//! Output choices shared by the Row Exists operation of the database nodes.
+//! Output choices shared by Row Exists and Key Exists.
 
 use serde_json::{Value, json};
 
 use crate::{MAIN_PORT, Node, internal_table};
 
-pub const HINT: &str = "Row Exists sends items to `true` and `false`. Set Output to Filter for a single `main` output, for example in a loop. Upgrade the node first if it has no Output setting.";
+pub const HINT: &str = "This existence check sends items to `true` and `false`. Set Output to Filter for a single `main` output, for example in a loop. Upgrade the node first if it has no Output setting.";
 
 const DATABASES: [&str; 5] = [
     "integration.postgres",
@@ -17,6 +17,7 @@ const DATABASES: [&str; 5] = [
 /// The behavior version of `kind` that added the filter output.
 pub fn filter_version(kind: &str) -> Option<u32> {
     match kind {
+        crate::state::KV_KIND => Some(1),
         internal_table::KIND => Some(4),
         "integration.mssql" | "integration.oracle" => Some(2),
         _ if DATABASES.contains(&kind) => Some(3),
@@ -89,18 +90,22 @@ impl Output {
 
 /// Form fields for the versions with a filter output.
 pub fn fields() -> [Value; 2] {
+    fields_with_labels("A row exists", "No row exists")
+}
+
+pub fn fields_with_labels(present: &str, missing: &str) -> [Value; 2] {
     [
         json!({"name":"existsOutput","label":"Output","type":"select","default":"branches","runtimeExpression":false,
             "options":[{"value":"branches","label":"True and false"},{"value":"filter","label":"Filter"}],
             "description":"Filter passes items on main and drops the rest. Loops need this single output.",
             "showIf":{"operation":["exists"]}}),
         json!({"name":"passWhen","label":"Pass items when","type":"select","default":"exists","runtimeExpression":false,
-            "options":[{"value":"exists","label":"A row exists"},{"value":"notExists","label":"No row exists"}],
+            "options":[{"value":"exists","label":present},{"value":"notExists","label":missing}],
             "showIf":{"operation":["exists"],"existsOutput":["filter"]}}),
     ]
 }
 
-/// Whether this node checks for a row and has two outputs, which a loop rejects.
+/// Whether this existence check has two outputs, which a loop rejects.
 pub(crate) fn branches(node: &Node) -> bool {
     filter_version(&node.kind).is_some()
         && node.config["operation"] == "exists"

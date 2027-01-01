@@ -14,6 +14,10 @@ pub enum Error {
     Type,
     #[error("state.conflict: the variable changed")]
     Conflict,
+    #[error("kv.conflict: item {0}: key already exists or revision changed")]
+    KvConflict(usize),
+    #[error("KV Store operation exceeds the run's permissions")]
+    KvPermission,
     #[error("state.quota: storage limit exceeded")]
     Quota,
     #[error("state.missing: flow not found")]
@@ -42,7 +46,7 @@ pub struct Metadata {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-fn size(value: &Value) -> Result<i32> {
+pub(super) fn size(value: &Value) -> Result<i32> {
     let bytes = serde_json::to_vec(value).map_err(|_| Error::Invalid)?;
     if bytes.len() > VALUE_LIMIT {
         return Err(Error::Quota);
@@ -112,13 +116,30 @@ pub async fn execute(
     name: &str,
     operation: Operation,
 ) -> Result<Value> {
-    if !valid_name(name) {
+    if !matches!(operation, Operation::Kv(_) | Operation::KvExists { .. }) && !valid_name(name) {
         return Err(Error::Invalid);
     }
     let state_flow = lock_flow(tx, tenant, flow).await?;
-    let (manual,used):(bool,bool)=sqlx::query_as("SELECT mode='manual',used_stacks FROM runs WHERE tenant_id=$1 AND flow_id=$2 AND id=$3 AND attempts=$4 AND status='running' AND NOT cancel_requested FOR NO KEY UPDATE")
+    let (manual,used,access):(bool,bool,i16)=sqlx::query_as("SELECT mode='manual',used_stacks,internal_table_access FROM runs WHERE tenant_id=$1 AND flow_id=$2 AND id=$3 AND attempts=$4 AND status='running' AND NOT cancel_requested FOR NO KEY UPDATE")
         .bind(tenant).bind(flow).bind(claim.id).bind(claim.attempt).fetch_optional(&mut **tx).await?.ok_or(Error::Lost)?;
     match operation {
+        Operation::KvExists { keys, .. } => {
+            if !crate::internal_tables::Access::from_code(access).permits_kv(false) {
+                return Err(Error::KvPermission);
+            }
+            crate::kv::exists(tx, tenant, manual, keys).await
+        }
+        Operation::Kv(requests) => {
+            let writes = requests
+                .iter()
+                .any(|r| r.action != wormation_engine::state::KvAction::Get);
+            if !crate::internal_tables::Access::from_code(access).permits_kv(writes) {
+                return Err(Error::KvPermission);
+            }
+            crate::kv::batch(tx, tenant, manual, requests, "workflow")
+                .await
+                .map(Value::Array)
+        }
         Operation::Variable {
             tenant: shared,
             action,

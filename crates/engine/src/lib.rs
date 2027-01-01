@@ -865,7 +865,7 @@ mod tests {
             assert!(graph.loop_bodies().is_err());
             graph.edges.pop();
         }
-        for kind in ["integration.postgres", internal_table::KIND] {
+        for kind in ["integration.postgres", internal_table::KIND, state::KV_KIND] {
             graph.nodes[1].kind = kind.into();
             graph.nodes[1].config = serde_json::json!({"operation":"exists"});
             graph.edges.push(edge("step", "done").ports("true", "main"));

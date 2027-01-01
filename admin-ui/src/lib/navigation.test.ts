@@ -10,7 +10,7 @@ import { adminSettingsPath, adminSettingsSections, navigation, primaryNavigation
 
 const build = ['/flows', '/library']
 const run = ['/executions', '/approvals', '/chat']
-const data = ['/tables', '/dashboards']
+const data = ['/tables', '/kv-store', '/dashboards']
 const configure = ['/ai', '/credentials', '/environments']
 const viewerLinks = [build, data]
 const operatorLinks = [build, run, data]

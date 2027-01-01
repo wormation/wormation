@@ -49,6 +49,20 @@ fn build_catalog() -> pb::ListExpressionFunctionsResponse {
                 example: function.example(),
                 example_result: function.example_result(),
             })
+            .chain(std::iter::once(pb::ExpressionFunction {
+                name: "kv".into(),
+                signature: "kv(key)".into(),
+                group: "Data".into(),
+                description: "Read a literal key. Preview uses Test values. A missing or expired key returns null.".into(),
+                result_type: "any".into(),
+                example: "kv('orders.pageSize') ?? 25".into(),
+                example_result: "25".into(),
+                parameters: vec![pb::ExpressionParameter {
+                    label: "key".into(),
+                    choices: vec![],
+                }],
+                ..Default::default()
+            }))
             .collect(),
     }
 }
@@ -68,6 +82,7 @@ pub async fn draft_timezone(
 pub async fn preview(
     pool: &PgPool,
     tenant: Uuid,
+    kv_allowed: bool,
     request: pb::PreviewExpressionRequest,
 ) -> Result<pb::PreviewExpressionResponse, Status> {
     if request.expression.len() > 16_384 {
@@ -305,7 +320,19 @@ pub async fn preview(
     let items = batch
         .as_deref()
         .unwrap_or_else(|| std::slice::from_ref(&sample));
+    let keys = wormation_expr::kv_references("", &Value::String(request.expression.clone()))
+        .map_err(|e| Status::invalid_argument(e.to_string()))?;
+    if !keys.is_empty() && !kv_allowed {
+        return Err(Status::permission_denied("kv:read required"));
+    }
+    if keys.iter().any(|k| !wormation_engine::state::valid_key(k)) {
+        return Err(Status::invalid_argument("Invalid KV Store key"));
+    }
+    let kv = wormation_db::kv::snapshot(pool, tenant, true, &keys)
+        .await
+        .map_err(|_| Status::unavailable("KV storage unavailable"))?;
     let mut scope = Scope::bare(&request.run_id, &run_input).item(&sample, items, index as usize);
+    scope.kv = Some(&kv);
     scope.lineage_offset = scope.item_index;
     scope.linked_items = linked
         .as_ref()

@@ -80,6 +80,8 @@ pub struct Scope<'a> {
     pub run_id: &'a str,
     pub run_input: &'a Value,
     pub variables: &'a Value,
+    /// Only statically requested keys. A present null includes a lookup miss.
+    pub kv: Option<&'a BTreeMap<String, Value>>,
     /// Resolved once for this draft preview or run snapshot.
     pub timezone: Tz,
     /// Only referenced, bounded output from this execution.
@@ -99,6 +101,7 @@ impl<'a> Scope<'a> {
             run_id,
             run_input,
             variables: &NULL,
+            kv: None,
             timezone: chrono_tz::UTC,
             node_outputs: None,
             linked_items: None,
@@ -390,6 +393,129 @@ pub fn referenced_nodes(config: &Value) -> BTreeSet<String> {
 pub struct NodeReferences {
     pub positional: BTreeSet<String>,
     pub linked: BTreeSet<String>,
+    pub kv: BTreeSet<String>,
+}
+
+/// Inspect source expressions only. Never feed sample items or rendered
+/// templates back into the reference collector.
+pub fn kv_references(kind: &str, config: &Value) -> Result<BTreeSet<String>, ExprError> {
+    fn visit(value: &Value, refs: &mut NodeReferences, raw: bool) -> Result<(), ExprError> {
+        match value {
+            Value::String(s) if s.contains("kv") && s.contains('(') => {
+                if raw && !is_template(s) {
+                    eval::collect_refs(s, refs)?;
+                } else {
+                    let mut rest = s.as_str();
+                    while let Some((_, body)) = rest.split_once("{{") {
+                        let end = placeholder_end(body).ok_or(ExprError::Unclosed)?;
+                        if body[..end].contains("kv") {
+                            eval::collect_refs(body[..end].trim(), refs)?;
+                        }
+                        rest = &body[end + 2..];
+                    }
+                }
+            }
+            Value::Array(values) => {
+                for v in values {
+                    visit(v, refs, raw)?
+                }
+            }
+            Value::Object(map) => {
+                for (k, v) in map {
+                    visit(v, refs, k == "expression")?
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut refs = NodeReferences::default();
+    match kind {
+        "core.note" | "core.group" => {}
+        "core.code" => visit(&config["$expressions"], &mut refs, false)?,
+        "core.mapFields" => {
+            visit(&config["$expressions"], &mut refs, false)?;
+            if let Some(rules) = config["rules"].as_array() {
+                for rule in rules {
+                    visit(&rule["expr"], &mut refs, false)?;
+                    visit(&rule["transforms"], &mut refs, false)?;
+                }
+            }
+        }
+        "core.kvStore" => {
+            visit(&config["key"], &mut refs, false)?;
+            if config["operation"] == "set" {
+                let value = &config["value"];
+                // JSON entered in the code editor can contain escaped quotes.
+                if let Some(s) = value.as_str()
+                    && s.contains("kv")
+                    && let Ok(parsed) = serde_json::from_str::<Value>(s)
+                {
+                    visit(&parsed, &mut refs, false)?;
+                } else {
+                    visit(value, &mut refs, false)?;
+                }
+            }
+            if matches!(config["operation"].as_str(), Some("set" | "delete"))
+                && config["condition"] == "revision"
+            {
+                visit(&config["revision"], &mut refs, false)?;
+            }
+        }
+        _ => visit(config, &mut refs, kind.is_empty())?,
+    }
+    if !refs.kv.is_empty() && kind.starts_with("trigger.") {
+        return Err(ExprError::Evaluation(
+            "kv() is unavailable in trigger registration".into(),
+        ));
+    }
+    Ok(refs.kv)
+}
+
+#[test]
+fn kv_exists_ignores_hidden_write_expressions() {
+    let config = serde_json::json!({
+        "operation":"exists","key":"{{ kv('current.key') }}",
+        "condition":"revision","revision":"{{ kv('unused.revision') }}",
+        "value":"{{ kv('unused.value') }}"
+    });
+    assert_eq!(
+        kv_references("core.kvStore", &config).unwrap(),
+        BTreeSet::from(["current.key".into()])
+    );
+}
+
+#[test]
+fn kv_literal_references_and_typed_reads() {
+    let config = serde_json::json!({"field":"{{ kv('orders.size') ?? 25 }}","nested":["{{ kv('orders.size') }}"]});
+    assert_eq!(kv_references("core.set", &config).unwrap().len(), 1);
+    assert!(kv_references("core.code", &config).unwrap().is_empty());
+    assert!(kv_references("trigger.webhook", &config).is_err());
+    let literals = serde_json::json!({"rules":[{"literal":"{{ kv('ignored') }}"}]});
+    assert!(
+        kv_references("core.mapFields", &literals)
+            .unwrap()
+            .is_empty()
+    );
+    let many = Value::Array(
+        (0..33)
+            .map(|i| Value::String(format!("{{{{ kv('k{i}') }}}}")))
+            .collect(),
+    );
+    assert!(matches!(
+        kv_references("core.set", &many),
+        Err(ExprError::Limit(_))
+    ));
+    assert!(kv_references("", &Value::from("kv($json.key)")).is_err());
+    let keys = BTreeMap::from([
+        ("orders.size".into(), Value::from(0)),
+        ("missing".into(), Value::Null),
+    ]);
+    let mut scope = Scope::bare("", &Value::Null);
+    assert!(evaluate("kv('missing')", &scope).is_err());
+    scope.kv = Some(&keys);
+    assert_eq!(evaluate("kv('orders.size') ?? 25", &scope).unwrap(), 0);
+    assert_eq!(evaluate("kv('missing') ?? 25", &scope).unwrap(), 25);
 }
 
 pub fn node_references(config: &Value) -> NodeReferences {

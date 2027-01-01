@@ -424,6 +424,9 @@ async fn linked_table(
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: PgPool) {
+    sqlx::query("INSERT INTO kv_entries(tenant_id,manual,key,value,bytes,writer,expires_at)
+        SELECT $1,mode,'orders.pageSize','50',2,'user',now()+interval '1 day' FROM unnest(ARRAY[true,false]) mode")
+        .bind(TENANT).execute(&pool).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let owner:Uuid=sqlx::query_scalar("INSERT INTO users(tenant_id,email,password_hash,super_admin) VALUES($1,'owner@example.test','unused',true) RETURNING id")
         .bind(TENANT).fetch_one(&pool).await.unwrap();
@@ -678,6 +681,17 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     tx.commit().await.unwrap();
     assert_ne!(TENANT, restored);
+    let restored_keys: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kv_entries a JOIN kv_entries b
+        ON a.manual=b.manual AND a.key=b.key AND a.value=b.value AND a.expires_at=b.expires_at
+        WHERE a.tenant_id=$1 AND b.tenant_id=$2",
+    )
+    .bind(TENANT)
+    .bind(restored)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(restored_keys, 2);
     for (tenant, expected) in [(restored, (0, 0)), (TENANT, (1, 1))] {
         let counts: (i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM notification_destinations WHERE tenant_id=$1),

@@ -96,7 +96,14 @@ impl Execution<'_> {
         let mut result = Vec::new();
         let mut current = None;
         let mut proceed = true;
+        let keys = wormation_expr::kv_references(&node.kind, &node.config)?;
+        let Ok(kv) =
+            wormation_db::kv::snapshot(self.pool, self.tenant, self.info.manual, &keys).await
+        else {
+            return Ok(fail("KV storage unavailable"));
+        };
         let scope = Scope {
+            kv: Some(&kv),
             timezone: self.info.timezone,
             variables: self.info.variables,
             ..Scope::bare(self.info.run_id, &seed)

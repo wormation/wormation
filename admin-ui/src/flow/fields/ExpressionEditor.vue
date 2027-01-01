@@ -7,7 +7,7 @@ import { Compartment } from '@codemirror/state'
 import { Decoration, EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch, type AriaAttributes } from 'vue'
 
-import { errorMessage } from '@/api/client'
+import { errorMessage, kvClient } from '@/api/client'
 import { DATA_FIELD, dataFields, expressionInputPage, expressionNodes, expressionRunFields } from '../dataMapping'
 import { codeAppearance, expressionAppearance } from './codeAppearance'
 import type { DateFormat, ExpressionFunction } from '@/gen/wormation/v1/flow_pb'
@@ -219,7 +219,23 @@ watch(container, (parent) => {
       keymap.of([{ key: 'F1', run: () => openHelp(true) }, { key: 'Escape', run: dismiss }]),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       autocompletion({
-        override: [(context) => expressionCompletion(context, functions.value, fields.value, nodes?.value ?? [], props.raw, props.transform, formats.value)],
+        override: [
+          (context) => expressionCompletion(context, functions.value, fields.value, nodes?.value ?? [], props.raw, props.transform, formats.value),
+          async (context) => {
+            if (props.grouping) return null
+            const call = context.matchBefore(/\bkv\s*\(\s*['"][\w.:/-]*$/)
+            if (!call) return null
+            if (!props.raw && !activeExpression(context.state.sliceDoc(0, call.from))) return null
+            const prefix = call.text.slice(Math.max(call.text.lastIndexOf("'"), call.text.lastIndexOf('"')) + 1)
+            const controller = new AbortController()
+            context.addEventListener('abort', () => controller.abort(), { onDocChange: true })
+            try {
+              const { entries } = await kvClient.listKeys({ prefix, live: false, limit: 25 }, { signal: controller.signal })
+              if (context.aborted) return null
+              return { from: context.pos - prefix.length, options: entries.map(row => ({ label: row.key, detail: `Test · ${row.kind}`, type: 'variable' })) }
+            } catch { return null }
+          },
+        ],
         maxRenderedOptions: 8,
         activateOnTypingDelay: 20,
         interactionDelay: 0,

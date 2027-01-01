@@ -43,6 +43,8 @@ export const scopeDescriptions: Record<string, string> = {
   'runs:execute': 'Start, retry and cancel runs, including webhook calls.',
   'credentials:read': 'List credential names, IDs and types (never secrets).',
   'tables:read': 'Read internal tables, rows and saved views.',
+  'kv:read': 'Read Test and Live key-value entries.',
+  'kv:write': 'Change Test and Live key-value entries. Requires kv:read.',
   'tables:write': 'Create, update and delete internal table rows.',
   'tables:manage': 'Change internal table schemas.',
   'dashboards:read': 'View dashboards and execute saved panels.',

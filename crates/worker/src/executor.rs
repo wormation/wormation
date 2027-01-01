@@ -689,7 +689,7 @@ impl Execution<'_> {
                 credentials: self.credentials,
                 collect_item_errors: node.settings.on_error != OnError::Stop,
                 cancellation: cancellation.clone(),
-                node_outputs: referenced_outputs.as_ref(),
+                node_outputs: None,
                 lineage: (!pinned && !self.linked_sources.is_empty()).then_some(LineageContext {
                     linked: wormation_expr::LinkedItems {
                         lineage: main_lineage,
@@ -769,6 +769,17 @@ impl Execution<'_> {
                             inputs: Vec::new(),
                         });
                     }
+                    let keys = wormation_expr::kv_references(&node.kind, &node.config)
+                        .map_err(|e| NodeError::Config(e.to_string()))?;
+                    let kv = wormation_db::kv::snapshot(self.pool, self.tenant, self.info.manual, &keys)
+                        .await.map_err(|_| NodeError::Execution("KV storage unavailable".into()))?;
+                    let context = NodeContext {
+                        node_outputs: Some(wormation_nodes::ExpressionInputs {
+                            outputs: referenced_outputs.as_ref(),
+                            kv: &kv,
+                        }),
+                        ..context
+                    };
                     if bound_parameters {
                         wormation_nodes::execute_with_parameters(implementation.as_ref(), context).await
                     } else {
@@ -1020,6 +1031,7 @@ impl Execution<'_> {
                     .filter(|_| {
                         allows_retry
                             && !error.starts_with("state.conflict:")
+                            && !error.starts_with("kv.conflict:")
                             && !error.contains(wormation_nodes::DEV_BUILD_CHANGED)
                     })
                     .and_then(|retry| retry.delay_after(attempt))

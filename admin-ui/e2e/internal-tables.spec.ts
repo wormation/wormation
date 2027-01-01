@@ -303,6 +303,7 @@ test('pick Orders by folder, run each saved ID and follow moves in both editors'
   for (const item of [us, eu, root]) await expect(menu.getByRole('option').filter({ hasText: item.path })).toBeVisible()
   await menu.getByRole('option').filter({ hasText: root.path }).click()
   await expect(page).toHaveURL(new RegExp(`/tables/${root.tableId}$`))
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).locator('a[aria-current=page]')).toHaveText('Tables')
   await page.getByRole('button', { name: 'Add column' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add column' })
   await dialog.getByLabel('Name', { exact: true }).fill('European order')

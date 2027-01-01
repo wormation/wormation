@@ -15,6 +15,7 @@ use crate::{
 
 fn gated_kinds() -> impl Iterator<Item = &'static str> {
     [
+        wormation_engine::state::KV_KIND,
         "core.code",
         "core.set",
         "core.http",
@@ -36,7 +37,10 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
 /// Older workers know the version before this one. Version 1 is a new kind that
 /// they cannot run at all.
 fn gated_version(kind: &str) -> u32 {
-    if matches!(kind, link::OUT_KIND | link::IN_KIND) {
+    if matches!(
+        kind,
+        link::OUT_KIND | link::IN_KIND | wormation_engine::state::KV_KIND
+    ) {
         1
     } else if let Some(version) = row_exists::filter_version(kind) {
         version
@@ -207,12 +211,14 @@ pub(crate) async fn require_draft_capabilities(
     pool: &PgPool,
     definition: &FlowDefinition,
 ) -> Result<()> {
-    if definition.nodes.iter().any(|n| {
-        (n.behavior_version == Some(gated_version(&n.kind))
-            || (n.kind == wormation_engine::internal_table::KIND
-                && matches!(n.behavior_version, Some(2 | 3))))
-            && gated_kinds().any(|kind| n.kind == kind)
-    }) {
+    if uses_kv(definition)
+        || definition.nodes.iter().any(|n| {
+            (n.behavior_version == Some(gated_version(&n.kind))
+                || (n.kind == wormation_engine::internal_table::KIND
+                    && matches!(n.behavior_version, Some(2 | 3))))
+                && gated_kinds().any(|kind| n.kind == kind)
+        })
+    {
         require_capabilities(pool, definition).await?;
     }
     Ok(())
@@ -414,8 +420,15 @@ pub fn default_definition() -> FlowDefinition {
     }
 }
 
+fn uses_kv(definition: &FlowDefinition) -> bool {
+    definition.nodes.iter().any(|n| {
+        n.kind == wormation_engine::state::KV_KIND
+            || wormation_expr::kv_references(&n.kind, &n.config).is_ok_and(|keys| !keys.is_empty())
+    })
+}
+
 pub async fn require_capabilities(pool: &PgPool, definition: &FlowDefinition) -> Result<()> {
-    let pins: Vec<_> = definition
+    let mut pins: Vec<_> = definition
         .nodes
         .iter()
         .filter_map(|node| {
@@ -429,6 +442,9 @@ pub async fn require_capabilities(pool: &PgPool, definition: &FlowDefinition) ->
             version.map(|v| format!("{}@{v}", node.kind))
         })
         .collect();
+    if uses_kv(definition) {
+        pins.push(format!("{}@1", wormation_engine::state::KV_KIND));
+    }
     if pins.is_empty() {
         return Ok(());
     }
@@ -533,6 +549,9 @@ pub async fn set_active(
         let published = versions::get(pool, draft.tenant_id, draft.id, version)
             .await?
             .ok_or(Error::NotFound("published version"))?;
+        if uses_kv(&published.definition.0) {
+            require_capabilities(pool, &published.definition.0).await?;
+        }
         crate::internal_tables::check_execution(
             pool,
             draft.tenant_id,
@@ -791,6 +810,11 @@ fn apply_edits(
                     ));
                 }
                 if gated.contains(&kind.as_str()) && gated_version(&kind) == 1 {
+                    if kind == wormation_engine::state::KV_KIND {
+                        return Err(Error::Conflict(
+                            "Upgrade all online workers before adding KV Store",
+                        ));
+                    }
                     return Err(Error::Conflict(
                         "Upgrade all online workers before adding Link Out or Link In",
                     ));

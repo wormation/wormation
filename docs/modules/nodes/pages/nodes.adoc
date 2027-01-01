@@ -154,6 +154,59 @@ xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs] and executio
 |Turn CSV into items or export items as a CSV binary object. See <<csv-nodes>>.
 |===
 
+[#kv-store]
+== KV Store
+
+Open *KV* in the main navigation to manage shared values in the Key-Value Store.
+Each exact, case-sensitive key identifies one small JSON value.
+Use *Tables* to filter, sort or link records. Keep secrets in Credentials.
+Shared values can appear in execution history and outgoing requests.
+
+Choose *Test runs* for manual runs and expression previews, or *Live runs*
+for triggered flows. Called flows inherit the mode. Create `orders.pageSize`
+as a Number with value `50`. Choose *Copy expression* and paste
+`{{ kv('orders.pageSize') ?? 25 }}` into a field. Missing, expired and null
+values use the fallback. `{{ kv('shipping').country }}` reads an object field.
+One node attempt reads up to 32 distinct literal keys once for all its items.
+Connect a writer to its reader to control the order.
+
+For computed keys, choose *KV Store* in the node palette:
+
+* *Set* `product:{{ $json.id }}` to `{{ $json }}` with 3600 seconds to
+  cache each product for an hour. Leaving expiry empty makes it permanent.
+  Choose *Only if absent* to avoid replacing an existing entry.
+* *Get* the same key. By default,
+  `$json.kv.found` distinguishes a stored null from a miss, `$json.kv.value`
+  contains the value and `$json.kv.revision` identifies the observed write.
+* *Key Exists* checks the key without fetching its value. It sends the original
+  item to `true` for a present key (including a stored null, false or zero)
+  and `false` for a missing or expired key. It leaves every field intact,
+  including `kv`. An invalid key or failed lookup raises an error.
+* *Delete* returns a `deleted` flag. Choose *Match revision* for a conditional
+  Set or Delete. A conflict rolls back the batch. A later step failing leaves
+  committed keys intact.
+
+For a single output, choose *Key Exists → Output → Filter*. Set *Pass items
+when* to *Key exists* or *Key does not exist*. Matching items continue on
+`main` in input order. For example, filter `product:{{ $json.id }}` with
+*Key does not exist* to fetch only products missing from the cache. The editor
+selects Filter when you choose Key Exists inside a loop. The check does not
+reserve a key. Use *Set → Only if absent* to guard a concurrent write.
+
+Get, Set and Delete replace the *Result field* (default `kv`) on the outgoing
+item. For example, *Get* after *Set* replaces the write metadata with the
+lookup result, even if the key has expired. *Get* leaves the stored value
+unchanged. Choose a different result field to keep both results on one item.
+
+Use up to 100 input items per batch and distinct keys for writes. Keys start
+with an ASCII letter, digit or underscore and can also contain `.`, `:`, `/`
+and `-` after the first character (255 characters total). Each value can use
+16 KiB. A tenant can keep 10,000 unexpired keys. Expiry accepts 1–31536000
+seconds. Edits in the UI preserve the deadline unless you change it.
+Viewers can read keys, editors can write them. Delegate `kv:read` for reads
+and add `kv:write` for changes. Flow bundles carry references; verify the
+destination tenant's keys before activating an imported workflow.
+
 [#variable-stack]
 == Variables and stacks
 

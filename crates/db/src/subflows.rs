@@ -505,7 +505,9 @@ async fn dispatch_at(
                       coalesce(v.version, f.draft_version),
                       rustmation_package_variables(f.tenant_id, f.package_release_id, effective.settings),
                       CASE WHEN p.mode <> 'manual' THEN coalesce(v.internal_table_access, 0)
-                           WHEN f.package_release_id IS NOT NULL THEN least(p.internal_table_access, coalesce(v.internal_table_access, 0))
+                           WHEN f.package_release_id IS NOT NULL THEN
+                              least(p.internal_table_access % 3, coalesce(v.internal_table_access, 0) % 3)
+                              + 3 * least(p.internal_table_access / 3, coalesce(v.internal_table_access, 0) / 3)
                            ELSE p.internal_table_access END,
                       CASE WHEN p.mode = 'manual' THEN p.internal_table_actor ELSE v.internal_table_actor END
                FROM runs p JOIN flows f ON f.tenant_id = p.tenant_id AND f.id = $3

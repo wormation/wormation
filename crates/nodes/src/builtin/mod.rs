@@ -18,6 +18,7 @@ mod http;
 pub use http::download_metadata;
 pub(crate) mod http_auth;
 mod internal_table;
+mod kv;
 pub(crate) mod log;
 mod lorem_ipsum;
 pub(crate) mod mapping;
@@ -116,6 +117,7 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry.register(Arc::new(transform::Limit));
     registry.register(Arc::new(transform::Deduplicate));
     registry.register(Arc::new(state::StateNode::Variable));
+    registry.register(Arc::new(kv::KvStore));
     registry.register(Arc::new(state::StateNode::Stack));
     registry.register(Arc::new(transform::DateTime));
     registry.register(Arc::new(faker::Faker));

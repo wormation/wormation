@@ -57,6 +57,7 @@ export const topics = {
   'package-draft': { title: 'Package draft', slug: 'library/package-draft', load: () => import('./articles/package-draft') },
   tables: { title: 'Tables', slug: 'tables', load: () => import('./articles/tables') },
   'internal-table': { title: 'Table', slug: 'tables/table', load: () => import('./articles/internal-table') },
+  'kv-store': { title: 'KV', slug: 'kv-store', load: () => import('./articles/kv-store') },
   dashboards: { title: 'Dashboards', slug: 'dashboards', load: () => import('./articles/dashboards') },
   dashboard: { title: 'Dashboard', slug: 'dashboards/dashboard', load: () => import('./articles/dashboards') },
   'workflow-chat': { title: 'Chat', slug: 'workflow-chat', load: () => import('./articles/workflow-chat') },

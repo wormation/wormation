@@ -169,6 +169,15 @@ describe('node schema helpers', () => {
     expect(outputPorts(database, { operation: 'select', pagination: true })).toEqual(['main', 'page'])
   })
 
+  it('routes Key Exists to two branches or one filter output', () => {
+    const kv = create(NodeTypeSchema, { type: 'core.kvStore', behaviorVersion: 1, outputs: ['main'], dynamicOutputs: true })
+    expect(outputPorts(kv, { operation: 'exists' })).toEqual(['true', 'false'])
+    expect(outputPorts(kv, { operation: 'exists', existsOutput: 'filter', passWhen: 'notExists' })).toEqual(['main'])
+    for (const operation of ['get', 'set', 'delete']) {
+      expect(outputPorts(kv, { operation, existsOutput: 'branches' })).toEqual(['main'])
+    }
+  })
+
   it.each([
     ['integration.postgres', 3], ['integration.mysql', 3], ['integration.mariadb', 3],
     ['integration.mssql', 2], ['integration.oracle', 2],

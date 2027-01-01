@@ -26,7 +26,7 @@ use wormation_mcp::ManagementTool;
 
 const READ: &str = "flows:read";
 const GRANTS: [&str; 2] = ["authorization_code", "refresh_token"];
-const SCOPES: [(Scope, &str); 12] = [
+const SCOPES: [(Scope, &str); 14] = [
     (Scope::FlowsRead, "Read and validate flows"),
     (
         Scope::FlowsWrite,
@@ -41,6 +41,11 @@ const SCOPES: [(Scope, &str); 12] = [
     (Scope::TablesRead, "Read tables, rows and saved views"),
     (Scope::TablesWrite, "Create, edit and delete rows"),
     (Scope::TablesManage, "Change table schemas"),
+    (Scope::KvRead, "Read Test and Live key-value entries"),
+    (
+        Scope::KvWrite,
+        "Change Test and Live key-value entries (requires kv:read)",
+    ),
     (
         Scope::DashboardsRead,
         "View dashboards and run saved panels",

@@ -1939,7 +1939,8 @@ impl FlowService for FlowApi {
             auth::require_scope(&req, wormation_auth::Scope::RunsRead)?;
         }
         let tenant = auth::tenant(&req)?;
-        super::expressions::preview(&self.state.pool, tenant, req.into_inner())
+        let allowed = auth::principal(&req)?.allows(wormation_auth::Scope::KvRead);
+        super::expressions::preview(&self.state.pool, tenant, allowed, req.into_inner())
             .await
             .map(Response::new)
     }

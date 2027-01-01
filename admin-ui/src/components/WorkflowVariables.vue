@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/composables/useConfirm'
+import { encodeTypedValue } from '@/lib/typedValue'
 import { useAuthStore } from '@/stores/auth'
 import type { GetWorkflowVariableResponse, WorkflowVariableMetadata } from '@/gen/wormation/v1/version_pb'
 
@@ -34,18 +35,7 @@ const accessible = computed(() => shared.value ? auth.administrator : !!props.fl
 const editable = computed(() => accessible.value && auth.editor && !props.readonly)
 const context = computed(() => `${shared.value ? 'Tenant' : props.flowName || 'This flow'} · ${live.value ? 'Live runs' : 'Test runs'}`)
 const valid = (s: string) => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(s)
-const encoded = computed(() => {
-  if (type.value === 'Text') return JSON.stringify(text.value)
-  if (type.value === 'Null') return 'null'
-  try {
-    const raw: unknown = JSON.parse(text.value)
-    if (type.value === 'Number' && typeof raw === 'number' && Number.isFinite(raw)
-      || type.value === 'Boolean' && typeof raw === 'boolean'
-      || type.value === 'Array' && Array.isArray(raw)
-      || type.value === 'Object' && raw !== null && typeof raw === 'object' && !Array.isArray(raw)) return JSON.stringify(raw)
-  } catch { /* incomplete draft */ }
-  return undefined
-})
+const encoded = computed(() => encodeTypedValue(type.value, text.value))
 const bytes = computed(() => new TextEncoder().encode(encoded.value ?? text.value).length)
 const invalid = computed(() => {
   if (!valid(name.value)) return 'Use 1–64 letters, digits or underscores, starting with a letter or underscore.'

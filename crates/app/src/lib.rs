@@ -19,6 +19,7 @@ pub mod git;
 pub mod graphql;
 pub mod history;
 pub mod internal_tables;
+pub mod kv;
 pub mod mapping;
 pub mod marketplace;
 pub mod mcp_servers;

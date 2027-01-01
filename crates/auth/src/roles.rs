@@ -25,11 +25,14 @@ impl Role {
 
     pub fn allows(self, scope: Scope) -> bool {
         let minimum = match scope {
-            Scope::FlowsRead | Scope::TablesRead | Scope::DashboardsRead => Self::Viewer,
+            Scope::FlowsRead | Scope::TablesRead | Scope::DashboardsRead | Scope::KvRead => {
+                Self::Viewer
+            }
             Scope::RunsRead | Scope::RunsExecute => Self::Operator,
             Scope::FlowsWrite
             | Scope::CredentialsRead
             | Scope::TablesWrite
+            | Scope::KvWrite
             | Scope::DashboardsWrite => Self::Editor,
             Scope::Admin | Scope::FlowsPurge | Scope::TablesManage => Self::Admin,
         };
@@ -61,7 +64,12 @@ mod tests {
         for (role, expected) in [
             (
                 Role::Viewer,
-                vec![Scope::FlowsRead, Scope::TablesRead, Scope::DashboardsRead],
+                vec![
+                    Scope::FlowsRead,
+                    Scope::TablesRead,
+                    Scope::DashboardsRead,
+                    Scope::KvRead,
+                ],
             ),
             (
                 Role::Operator,
@@ -71,6 +79,7 @@ mod tests {
                     Scope::RunsExecute,
                     Scope::TablesRead,
                     Scope::DashboardsRead,
+                    Scope::KvRead,
                 ],
             ),
             (
@@ -85,6 +94,8 @@ mod tests {
                     Scope::TablesWrite,
                     Scope::DashboardsRead,
                     Scope::DashboardsWrite,
+                    Scope::KvRead,
+                    Scope::KvWrite,
                 ],
             ),
             (Role::Admin, Scope::ALL.to_vec()),

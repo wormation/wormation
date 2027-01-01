@@ -56,7 +56,7 @@ impl Principal {
             Access::Read
         };
         Authority {
-            access,
+            access: access.with_kv(self.allows(Scope::KvRead), self.allows(Scope::KvWrite)),
             actor: self.user_id,
         }
     }

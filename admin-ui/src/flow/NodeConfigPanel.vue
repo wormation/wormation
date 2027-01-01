@@ -6,6 +6,7 @@ import { toast } from 'vue-sonner'
 import FormFieldRow from '@/components/FormFieldRow.vue'
 import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 import LogPreview from './fields/LogPreview.vue'
+import KvKeyPicker from './fields/KvKeyPicker.vue'
 import { mappingContext } from './fields/mapping'
 import { changeMode, loopContext, loopFields } from './iteration'
 
@@ -520,6 +521,10 @@ function applyExpanded() {
         >
           This node has no parameters.
         </p>
+        <KvKeyPicker
+          v-if="nodeType?.type === 'core.kvStore' && !readonly"
+          @pick="key => change({ key })"
+        />
         <template v-if="nodeType?.type === 'core.variable'">
           <p class="text-xs text-muted-foreground">
             One operation per batch, using the first item. Test runs and live runs have separate values. Tenant values can be read and changed by every workflow. Never store secrets.

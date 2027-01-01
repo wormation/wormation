@@ -156,14 +156,14 @@ describe('Loop over items', () => {
     }
   })
 
-  it('explains how to use Row Exists in a loop', () => {
+  it.each([['core.internal_table', 'Row Exists'], ['core.kvStore', 'Key Exists']])('explains how to filter with %s in a loop', (type, operation) => {
     const flow = fixture()
     const check = flow.nodes.find(n => n.id === 'check')
     if (!check) throw Error('missing step')
-    check.type = 'core.internal_table'
+    check.type = type
     const loop = create(NodeTypeSchema, { type: 'core.loop' })
     check.configJson = JSON.stringify({ operation: 'exists' })
-    expect(() => wrapLoop(flow, ids, loop)).toThrow('Set Output to Filter')
+    expect(() => wrapLoop(flow, ids, loop)).toThrow(`Set Output to Filter to use ${operation}`)
     check.configJson = JSON.stringify({ operation: 'exists', existsOutput: 'filter' })
     expect(wrapLoop(flow, ids, loop).nodes[0]?.type).toBe('core.loop')
   })

@@ -158,6 +158,8 @@ reviewed_tools! {
         | "save_internal_table_folder"
         | "delete_internal_table_folder"
         | "move_internal_table" => ("Tables", vec![TablesManage]),
+        "list_kv_keys" | "get_kv_key" => ("Key-Value Store", vec![KvRead]),
+        "set_kv_key" | "delete_kv_key" => ("Key-Value Store", vec![KvRead,KvWrite]),
         "list_dashboards"
         | "get_dashboard"
         | "query_dashboard_panel"

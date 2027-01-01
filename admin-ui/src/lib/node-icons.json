@@ -141,6 +141,11 @@
   },
   {
     "category": "Data",
+    "icon": "braces",
+    "kind": "core.kvStore"
+  },
+  {
+    "category": "Data",
     "icon": "list-end",
     "kind": "core.limit"
   },

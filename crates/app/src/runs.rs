@@ -973,7 +973,11 @@ pub async fn retry(
     // A retry is a new admission. The original caller's grants may no longer
     // apply, and a protected destination may already have been filled.
     flows::validate(registry, definition)?;
-    crate::internal_tables::check_execution(pool, tenant, definition, authority.access).await?;
+    let required =
+        crate::internal_tables::check_execution(pool, tenant, definition, authority.access).await?;
+    if required.permits_kv(false) {
+        flows::require_capabilities(pool, definition).await?;
+    }
     match queue::retry_authorized(pool, tenant, run, resume, use_saved_definition, authority)
         .await?
     {

@@ -25,6 +25,7 @@ pub mod flows;
 pub mod git_sync;
 pub mod graphql;
 pub mod internal_tables;
+pub mod kv;
 pub mod lineage;
 pub mod maintenance;
 pub mod marketplace;

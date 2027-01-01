@@ -42,6 +42,14 @@ the environment values available as `$vars` when it queues the run.
 |A queued or waiting run keeps its original graph and environment even
 if someone publishes a new version.
 
+|Shared workflow values
+|PostgreSQL stores xref:nodes:nodes.adoc#kv-store[KV Store] entries by tenant,
+mode and key. Each node attempt reads the literal keys in its expressions
+in a single query. Manual runs and previews use Test. Triggers use Live.
+|The worker commits a KV Store mutation and the node checkpoint together.
+A replacement worker skips a completed write. Later nodes can read the
+new value with `{{ kv('orders.pageSize') }}`.
+
 |Execution progress
 |PostgreSQL records the claim and wait conditions in `runs`, node statuses
 and item counts in `node_runs`, and outputs by port in `node_run_outputs`.

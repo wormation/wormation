@@ -264,6 +264,12 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.VersionService/ImportBundle"
         | "/wormation.v1.FlowService/RotateLegacyWebhookSecret" => scoped(Scope::FlowsWrite),
         "/wormation.v1.FlowService/PurgeArchivedFlows" => scoped(Scope::FlowsPurge),
+        "/wormation.v1.KvService/ListKeys" | "/wormation.v1.KvService/GetKey" => {
+            scoped(Scope::KvRead)
+        }
+        "/wormation.v1.KvService/SetKey" | "/wormation.v1.KvService/DeleteKey" => {
+            scoped(Scope::KvRead) && scoped(Scope::KvWrite)
+        }
         "/wormation.v1.TableService/ListTables"
         | "/wormation.v1.TableService/ListTableIconChoices"
         | "/wormation.v1.TableService/GetTable"
@@ -975,6 +981,47 @@ mod tests {
         });
         assert!(permitted(preview, &principal));
         assert!(!permitted(cleanup, &principal));
+    }
+
+    #[test]
+    fn kv_access_requires_explicit_grants_and_role() {
+        let mut caller = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: "editor@example.test".into(),
+            display_name: "Editor".into(),
+            api_token: None,
+            role: Role::Editor,
+            super_admin: false,
+        };
+        for (scopes, read, write) in [
+            (vec![Scope::TablesRead, Scope::TablesWrite], false, false),
+            (vec![Scope::KvWrite], false, false),
+            (vec![Scope::KvRead], true, false),
+            (vec![Scope::KvRead, Scope::KvWrite], true, true),
+        ] {
+            caller.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: scopes.into_iter().collect(),
+            });
+            for method in ["ListKeys", "GetKey", "SetKey", "DeleteKey"] {
+                let expected = if matches!(method, "SetKey" | "DeleteKey") {
+                    write
+                } else {
+                    read
+                };
+                assert_eq!(
+                    permitted(&format!("/wormation.v1.KvService/{method}"), &caller),
+                    expected
+                );
+            }
+            let access = caller.internal_table_authority().access;
+            assert_eq!(access.permits_kv(false), read);
+            assert_eq!(access.permits_kv(true), write);
+        }
+        caller.role = Role::Viewer;
+        assert!(permitted("/wormation.v1.KvService/ListKeys", &caller));
+        assert!(!permitted("/wormation.v1.KvService/DeleteKey", &caller));
     }
 
     #[test]

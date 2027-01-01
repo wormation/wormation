@@ -505,6 +505,18 @@ export default {
       ],
     },
     {
+      title: 'Share a setting or cache a lookup',
+      steps: [
+        'Open KV and create a Test key called orders.pageSize. Use {{ kv(\'orders.pageSize\') ?? 25 }} to read it in a workflow field. Preview uses the current Test value, even with input from a past run.',
+        'For a key that changes per item, use KV Store → Get. Enter product:{{ $json.id }} or choose an existing key. Read $json.kv.found and $json.kv.value in the next step.',
+        'Choose Key Exists to send the original item to true or false without changing any fields. A stored null counts as present. Missing and expired keys go to false.',
+        'For a single output, choose Output → Filter. For example, use Key does not exist with product:{{ $json.id }} to pass only uncached products. Inside a loop, Key Exists starts in Filter mode.',
+        'To cache a product for one hour, use Set, enter {{ $json }} as the value and 3600 as the expiry. Get, Set and Delete replace the result field (kv by default) on the output item. Choose a different field to keep both results.',
+        'To delete only the version you read, use Delete → Match revision with {{ $json.kv.revision }}.',
+        'Create the corresponding Live settings before activating a flow. Never store credentials here. Values can appear in run history and requests.',
+      ],
+    },
+    {
       title: 'Filter rows in an Internal Table node',
       id: 'internal-table-filters',
       steps: [

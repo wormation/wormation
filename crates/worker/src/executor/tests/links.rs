@@ -256,7 +256,7 @@ async fn links_wait_for_the_entire_worker_fleet(pool: PgPool) {
     let capabilities = registry.capabilities();
     let previous: Vec<_> = capabilities
         .iter()
-        .filter(|name| !name.starts_with("core.link"))
+        .filter(|name| !name.starts_with("core.link") && *name != "core.kvStore@1")
         .cloned()
         .collect();
     workers::report_capabilities(&pool, current, &capabilities)
@@ -268,7 +268,7 @@ async fn links_wait_for_the_entire_worker_fleet(pool: PgPool) {
     for ready in [false, true] {
         let mut catalog = registry.versioned_descriptors();
         gate_catalog(&pool, &mut catalog).await.unwrap();
-        for kind in ["core.linkOut", "core.linkIn"] {
+        for kind in ["core.linkOut", "core.linkIn", "core.kvStore"] {
             let offered = catalog
                 .iter()
                 .any(|(d, _, default)| d.kind == kind && *default);
@@ -278,6 +278,20 @@ async fn links_wait_for_the_entire_worker_fleet(pool: PgPool) {
             nodes: vec![node("start", "trigger.start", Value::Null)],
             edges: vec![],
         };
+        let inline = FlowDefinition {
+            nodes: vec![
+                definition.nodes[0].clone(),
+                node(
+                    "read",
+                    "core.set",
+                    json!({
+                        "assignments":[{"name":"size","value":"{{ kv('orders.pageSize') }}","type":"number"}]
+                    }),
+                ),
+            ],
+            edges: vec![Edge::new("start", "read")],
+        };
+        assert_eq!(require_capabilities(&pool, &inline).await.is_ok(), ready);
         let pair: Vec<Patch> = serde_json::from_value(json!([
             {"op": "add_node", "type": "core.linkOut", "id": "out", "after": "start"},
             {"op": "add_node", "type": "core.linkIn", "id": "in", "after": "out"},

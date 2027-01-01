@@ -43,6 +43,7 @@ pub(super) fn fallback(run: &queue::ClaimedRun, order: &[&Node]) -> Option<&'sta
                     | "core.compareDatasets"
                     | "core.deduplicate"
                     | "core.variable"
+                    | wormation_engine::state::KV_KIND
                     | "core.stack"
                     | "core.http"
             )

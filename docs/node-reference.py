@@ -35,6 +35,7 @@ details = {
     'core.set': 'In v2, *Number* writes safe whole numbers as integers. For example, `1543.0` becomes `1543` in a URL. Fractions stay unchanged. Choose *String* for IDs with leading zeros.',
     'core.mapFields': 'Behavior v2 requires `version: 2` and accepts `transforms` on each rule. See xref:nodes:nodes.adoc#map-fields[Map Fields] for expression scope and upgrade steps.',
     'core.variable': 'See xref:nodes:nodes.adoc#variable-stack[scope, lanes and revision checks].',
+    'core.kvStore': 'Key Exists routes unchanged items to `true` and `false`. Filter and all other operations use `main`. See xref:nodes:nodes.adoc#kv-store[keys, expiry and inline reads].',
     'core.stack': 'See xref:nodes:nodes.adoc#variable-stack[run lifetime and stack limits].',
     'core.if': 'The true and false branches partition input items. Empty conditions match every item. See xref:nodes:nodes.adoc#_conditions[typed comparisons and regex limits].',
     'core.filter': 'Only matches pass. See xref:nodes:nodes.adoc#_conditions[comparison rules].',

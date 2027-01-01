@@ -56,6 +56,10 @@ impl ServerHandler for Mcp {
             let admin = tenant(parts, Scope::Admin).is_ok();
             let read = tenant(parts, Scope::FlowsRead).is_ok();
             tools.retain(|t| match t.name.as_ref() {
+                "list_kv_keys" | "get_kv_key" => tenant(parts, Scope::KvRead).is_ok(),
+                "set_kv_key" | "delete_kv_key" => {
+                    tenant(parts, Scope::KvRead).is_ok() && tenant(parts, Scope::KvWrite).is_ok()
+                }
                 "list_curated_plugins"
                 | "browse_github_plugins"
                 | "browse_instance_plugins"

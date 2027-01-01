@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Key-Value Store:** Open **KV** next to **Tables** to manage shared JSON
+  values with optional expiry. Use the KV Store node to get, set and delete
+  keys, or read a setting with `{{ kv('orders.pageSize') }}`. Consecutive
+  KV Store nodes can reuse the same result field. Each step replaces that
+  field on its output item. Use **Key Exists** to route unchanged items to
+  `true` and `false` or filter them by whether the key exists.
+
 - **Flow editor:** Drag next steps in **Parameters → Output Order** to choose
   which ready branch goes first. Matching numbers appear on the canvas while
   the list is open. MCP clients can use `reorder_outputs` in `patch_flow`.

@@ -253,7 +253,7 @@ pub fn prompt_in_zone(
             } else {
                 node.config.clone()
             };
-            if matches!(node.kind.as_str(), "core.variable" | "core.stack")
+            if matches!(node.kind.as_str(), "core.variable" | "core.stack" | "core.kvStore")
                 && let Some(fields) = config.as_object_mut()
             {
                 for key in ["value", "delta", "revision"] {

@@ -292,7 +292,40 @@ fn sample_output(
     output(result)
 }
 
+use wormation_app::kv;
 use wormation_app::workflow_variables as state;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct KvPage {
+    live: bool,
+    prefix: Option<String>,
+    after: Option<String>,
+    limit: Option<u32>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct KvKey {
+    live: bool,
+    key: String,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct KvWrite {
+    live: bool,
+    key: String,
+    value_json: String,
+    revision: Option<String>,
+    ttl_seconds: Option<u32>,
+    preserve_expiry: Option<bool>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct KvDelete {
+    live: bool,
+    key: String,
+    revision: String,
+}
 
 #[derive(Deserialize, JsonSchema)]
 struct StateScope {
@@ -2623,6 +2656,90 @@ impl Mcp {
         output(json!({ "name": input.name }))
     }
 
+    #[tool(
+        description = "List key metadata by literal prefix. Use next as after. Set live=false for Test.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_kv_keys(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(i): Parameters<KvPage>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::KvRead)?;
+        let (entries, next) = kv::list(
+            &self.pool,
+            tenant,
+            i.live,
+            i.prefix.as_deref().unwrap_or_default(),
+            i.after.as_deref().unwrap_or_default(),
+            i.limit.unwrap_or_default(),
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({"entries":entries,"next":next}))
+    }
+    #[tool(
+        description = "Get a key’s JSON value, metadata and revision. Set live=false for Test.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_kv_key(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(i): Parameters<KvKey>,
+    ) -> Tool {
+        output(json!(
+            kv::get(&self.pool, tenant(&parts, Scope::KvRead)?, i.live, &i.key)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+    #[tool(
+        description = "Create a shared key or supply the current revision to edit. Omit TTL to keep forever; preserve_expiry keeps the existing deadline.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn set_kv_key(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(i): Parameters<KvWrite>,
+    ) -> Tool {
+        tenant(&parts, Scope::KvRead)?;
+        let revision = kv::set(
+            &self.pool,
+            tenant(&parts, Scope::KvWrite)?,
+            i.live,
+            kv::Write {
+                key: i.key,
+                value_json: i.value_json,
+                revision: i.revision.unwrap_or_default(),
+                ttl_seconds: i.ttl_seconds,
+                preserve_expiry: i.preserve_expiry.unwrap_or_default(),
+            },
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({"revision":revision}))
+    }
+    #[tool(
+        description = "Delete a shared key at the supplied revision.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn delete_kv_key(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(i): Parameters<KvDelete>,
+    ) -> Tool {
+        tenant(&parts, Scope::KvRead)?;
+        kv::delete(
+            &self.pool,
+            tenant(&parts, Scope::KvWrite)?,
+            i.live,
+            i.key,
+            i.revision,
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({"deleted":true}))
+    }
     #[tool(
         description = "List mutable workflow variable metadata only. Use next as after. Tenant scope also requires admin."
     )]

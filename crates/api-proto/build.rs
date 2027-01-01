@@ -15,6 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "wormation/v1/search.proto",
             "wormation/v1/system.proto",
             "wormation/v1/table.proto",
+            "wormation/v1/kv.proto",
             "wormation/v1/team.proto",
             "wormation/v1/version.proto",
             "wormation/v1/workflow_chat.proto",

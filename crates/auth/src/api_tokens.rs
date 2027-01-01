@@ -32,10 +32,12 @@ pub enum Scope {
     TablesManage,
     DashboardsRead,
     DashboardsWrite,
+    KvRead,
+    KvWrite,
 }
 
 impl Scope {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::FlowsRead,
         Self::FlowsWrite,
         Self::FlowsPurge,
@@ -48,6 +50,8 @@ impl Scope {
         Self::TablesManage,
         Self::DashboardsRead,
         Self::DashboardsWrite,
+        Self::KvRead,
+        Self::KvWrite,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -64,6 +68,8 @@ impl Scope {
             Self::TablesManage => "tables:manage",
             Self::DashboardsRead => "dashboards:read",
             Self::DashboardsWrite => "dashboards:write",
+            Self::KvRead => "kv:read",
+            Self::KvWrite => "kv:write",
         }
     }
 }

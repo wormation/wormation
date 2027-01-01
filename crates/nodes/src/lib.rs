@@ -231,6 +231,11 @@ pub struct RunInfo<'a> {
     pub variables: &'a Value,
 }
 
+pub struct ExpressionInputs<'a> {
+    pub outputs: Option<&'a BTreeMap<String, Vec<Value>>>,
+    pub kv: &'a BTreeMap<String, Value>,
+}
+
 pub struct NodeContext<'a> {
     pub node_id: &'a str,
     pub config: &'a Value,
@@ -242,7 +247,7 @@ pub struct NodeContext<'a> {
     pub credentials: &'a dyn CredentialResolver,
     pub collect_item_errors: bool,
     pub cancellation: tokio_util::sync::CancellationToken,
-    pub node_outputs: Option<&'a BTreeMap<String, Vec<Value>>>,
+    pub node_outputs: Option<ExpressionInputs<'a>>,
     pub lineage: Option<LineageContext<'a>>,
     pub ai: Option<&'a dyn wormation_ai::Runtime>,
 }
@@ -268,7 +273,8 @@ impl NodeContext<'_> {
 
     pub fn scope(&self) -> wormation_expr::Scope<'_> {
         let mut scope = wormation_expr::Scope::bare(self.run.run_id, self.run.input);
-        scope.node_outputs = self.node_outputs;
+        scope.node_outputs = self.node_outputs.as_ref().and_then(|i| i.outputs);
+        scope.kv = self.node_outputs.as_ref().map(|i| i.kv);
         scope.variables = self.run.variables;
         scope.timezone = self.run.timezone;
         scope.linked_items = self.lineage.as_ref().map(|lineage| lineage.linked);
@@ -774,6 +780,11 @@ impl NodeCatalog for Registry {
     }
 
     fn check_config(&self, node: &wormation_engine::Node) -> Result<(), String> {
+        let keys =
+            wormation_expr::kv_references(&node.kind, &node.config).map_err(|e| e.to_string())?;
+        if keys.iter().any(|k| !wormation_engine::state::valid_key(k)) {
+            return Err("Invalid KV Store key".into());
+        }
         if wormation_triggers::subflow::is_batched(node)
             && (node.settings.retry.is_some()
                 || node.settings.on_error != wormation_engine::OnError::Stop)

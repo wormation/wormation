@@ -1,7 +1,11 @@
 use super::{Execution, Outcome, Step, expired, lineage, trace, wait_until};
 use chrono::{DateTime, Utc};
 use wormation_db::{queue, workflow_variables as state};
-use wormation_engine::{Node, NodeCatalog, state::Batch};
+use wormation_engine::{
+    Node, NodeCatalog,
+    row_exists::Output,
+    state::{Batch, Operation},
+};
 use wormation_nodes::{ItemParents, MAIN, PortItems, PortParents};
 
 impl Execution<'_> {
@@ -14,6 +18,14 @@ impl Execution<'_> {
         trace: &mut trace::Capture<'_>,
     ) -> anyhow::Result<Step> {
         let start = trace.begin();
+        let routing = match &batch.operation {
+            Operation::KvExists { output, .. } => Some(*output),
+            _ => None,
+        };
+        let per_item = matches!(
+            &batch.operation,
+            Operation::Kv(_) | Operation::KvExists { .. }
+        );
         let mut tx = self.pool.begin().await?;
         let result = tokio::select! {
             biased;
@@ -30,7 +42,7 @@ impl Execution<'_> {
         let limit = self.limits.max_node_output_bytes;
         if serde_json::to_vec(&value)?
             .len()
-            .saturating_mul(batch.items.len())
+            .saturating_mul(if per_item { 1 } else { batch.items.len() })
             > limit
         {
             return Ok(Step::Failed(
@@ -38,16 +50,39 @@ impl Execution<'_> {
             ));
         }
         let mut parents = PortParents::new();
-        for (i, item) in batch.items.iter_mut().enumerate() {
-            item[&batch.field] = value.clone();
-            if !inputs.is_empty() {
-                parents
-                    .entry(MAIN.into())
-                    .or_default()
-                    .push(ItemParents::One((0, i)));
+        let mut output = PortItems::new();
+        if let Some(routing) = routing {
+            for (i, item) in batch.items.into_iter().enumerate() {
+                let hit = value[i]
+                    .as_bool()
+                    .ok_or_else(|| anyhow::anyhow!("invalid KV existence result"))?;
+                let Some(port) = routing.port(hit) else {
+                    continue;
+                };
+                output.entry(port.into()).or_default().push(item);
+                if !inputs.is_empty() {
+                    parents
+                        .entry(port.into())
+                        .or_default()
+                        .push(ItemParents::One((0, i)));
+                }
             }
+        } else {
+            for (i, item) in batch.items.iter_mut().enumerate() {
+                item[&batch.field] = if per_item {
+                    value[i].clone()
+                } else {
+                    value.clone()
+                };
+                if !inputs.is_empty() {
+                    parents
+                        .entry(MAIN.into())
+                        .or_default()
+                        .push(ItemParents::One((0, i)));
+                }
+            }
+            output.insert(MAIN.into(), batch.items);
         }
-        let output = PortItems::from([(MAIN.into(), batch.items)]);
         let ancestry = match lineage::serialize(
             inputs,
             &self.registry.input_ports(node),
@@ -60,6 +95,12 @@ impl Execution<'_> {
         };
         if expired(deadline) {
             return Ok(Step::Failed("state.timeout".into()));
+        }
+        if matches!(routing, Some(Output::Filter { .. }))
+            && output.is_empty()
+            && node.settings.emit_empty_success
+        {
+            output.insert(MAIN.into(), vec![serde_json::json!({})]);
         }
         self.store_output(
             node,

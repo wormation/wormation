@@ -56,7 +56,7 @@ const listId = useId()
 let restoreFocus: HTMLElement | undefined
 let afterClose: (() => void) | undefined
 
-const navigationPaths = new Set(['/flows', '/library', '/tables', '/dashboards', '/executions', '/credentials', '/licenses'])
+const navigationPaths = new Set(['/flows', '/library', '/tables', '/kv-store', '/dashboards', '/executions', '/credentials', '/licenses'])
 const kinds = [
   { value: SearchKind.FLOW, label: 'Flows', icon: Workflow, allowed: () => true },
   { value: SearchKind.FOLDER, label: 'Flow folders', icon: FolderClosed, allowed: () => true },

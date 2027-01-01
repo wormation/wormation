@@ -1,6 +1,34 @@
 use serde_json::Value;
 
 pub const VALUE_LIMIT: usize = 16 * 1024;
+pub const KV_KIND: &str = "core.kvStore";
+pub const KV_MAX_TTL: u32 = 365 * 86400;
+
+pub fn valid_key(key: &str) -> bool {
+    (1..=255).contains(&key.len())
+        && key
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_alphanumeric() || b == b'_' || (i > 0 && b".:/-".contains(&b)))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct KvRequest {
+    pub key: String,
+    pub action: KvAction,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum KvAction {
+    Get,
+    Set {
+        value: Value,
+        condition: Condition,
+        ttl: Option<u32>,
+        preserve_expiry: bool,
+    },
+    Delete(Condition),
+}
 pub const SAFE: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +76,15 @@ pub enum Stack {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Operation {
-    Variable { tenant: bool, action: Variable },
+    Kv(Vec<KvRequest>),
+    KvExists {
+        keys: Vec<String>,
+        output: crate::row_exists::Output,
+    },
+    Variable {
+        tenant: bool,
+        action: Variable,
+    },
     Stack(Stack),
 }
 

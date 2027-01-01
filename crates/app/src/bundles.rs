@@ -681,6 +681,13 @@ pub(crate) async fn write_scoped(
     for import in imports {
         let flow = &import.workflow;
         let access = crate::internal_tables::require_author(&flow.definition, authority.access)?;
+        if access.permits_kv(false)
+            && !wormation_db::workers::supports(&mut **tx, "core.kvStore@1").await?
+        {
+            return Err(Error::Conflict(
+                "Upgrade all online workers before importing KV Store references",
+            ));
+        }
         let published = package_scope.is_some_and(|(_, release)| release.is_some());
         if published
             && let Some(problem) =
