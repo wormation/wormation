@@ -136,7 +136,7 @@ async fn kv_exists_routes_unchanged_items_and_preserves_links(pool: PgPool) {
             ));
             definition
                 .edges
-                .push(Edge::new("check", &next).ports(*port, MAIN));
+                .push(Edge::new("check", &next).ports(port, MAIN));
         }
         assert!(wormation_app::internal_tables::require_author(&definition, Access::Read).is_err());
         let flow = save(&pool, tenant, &definition).await;
