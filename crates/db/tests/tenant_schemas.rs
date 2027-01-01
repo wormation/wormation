@@ -27,7 +27,7 @@ async fn save_flow(pool: &PgPool, tenant: Uuid) -> Uuid {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn moves_existing_tenants_and_provisions_new_ones(pool: PgPool) {
+async fn fresh_db_moves_existing_tenants_and_provisions_new_ones(pool: PgPool) {
     MIGRATOR.run_to(20261210102300, &pool).await.unwrap();
     assert!(
         users::create_first(&pool, DEFAULT_TENANT_ID, "admin@example.test", "unused")
@@ -259,7 +259,7 @@ async fn avoids_existing_schema_names_and_identifier_truncation(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn skill_folders_reach_existing_and_new_tenants(pool: PgPool) {
+async fn fresh_db_skill_folders_reach_existing_and_new_tenants(pool: PgPool) {
     let create = |slug: &'static str| {
         sqlx::query_scalar::<_, Uuid>(
             "INSERT INTO tenants (slug, name) VALUES ($1, $1) RETURNING id",

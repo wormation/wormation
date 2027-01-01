@@ -15,6 +15,40 @@ your commits with `bash scripts/ci-changes.sh origin/main`. The path rules are i
 that script. Update them when a job starts to read files from another area.
 Unknown paths run every job, and so does starting the CI workflow manually.
 
+== Run CI tests locally
+
+`just test-db` runs the full Rust suite against your development PostgreSQL
+instance. SQLx creates a separate database for each test. In CI, both
+PostgreSQL versions run the empty-database tests first, then use a migrated
+`template1` in the disposable service for the remaining tests. The local
+recipe leaves your PostgreSQL templates alone.
+
+Use `#[sqlx::test(migrator = "wormation_db::MIGRATOR")]` for tests that need
+the current schema. For a test that starts before migrations or checks an
+upgrade, use `#[sqlx::test(migrations = false)]` and prefix the function name
+with `fresh_db_`. Run `python3 scripts/check-test-databases.py` to check the
+naming convention.
+
+The browser job builds the server, Code component and Admin UI once.
+Four runners each start their own stack with one Playwright worker. To
+reproduce the second shard with your local sources, install Chromium and
+the `wasm32-wasip2` Rust target, then run:
+
+[source,shell]
+----
+just plugin-code
+E2E_CODE_COMPONENT="$PWD/target/code.wasm" just test-e2e --shard=2/4
+----
+
+Omit `--shard=2/4` for the whole default suite. First-admin setup and
+notifications each require a separate installation:
+
+[source,shell]
+----
+E2E_FIRST_ADMIN=1 just test-e2e first-admin.spec.ts
+E2E_VERSIONED=1 E2E_NOTIFICATIONS=1 just test-e2e approval-notices.spec.ts
+----
+
 == Test the coding agents
 
 OpenCode, Mistral Vibe, Antigravity CLI and Claude Code are supported MCP

@@ -5,7 +5,7 @@ use wormation_engine::FlowDefinition;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn parked_approval_survives_review_migrations(pool: PgPool) {
+async fn fresh_db_parked_approval_survives_review_migrations(pool: PgPool) {
     use wormation_db::{MIGRATOR, Uuid, approvals, users};
 
     MIGRATOR.run_to(20261226090000, &pool).await.unwrap();
@@ -145,7 +145,7 @@ async fn published_tool_cannot_be_promoted_to_a_write_by_arguments_or_draft(pool
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn concurrent_bootstrap_activates_both_protocols(pool: PgPool) {
+async fn fresh_db_concurrent_bootstrap_activates_both_protocols(pool: PgPool) {
     tokio::try_join!(migrate(&pool, Bootstrap), migrate(&pool, Bootstrap)).unwrap();
     assert!(versioned_writes(&pool).await.unwrap());
     assert!(plugin_protocol_v3(&pool).await.unwrap());
@@ -154,7 +154,7 @@ async fn concurrent_bootstrap_activates_both_protocols(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn existing_install_requires_drained_explicit_upgrade(pool: PgPool) {
+async fn fresh_db_existing_install_requires_drained_explicit_upgrade(pool: PgPool) {
     migrate(&pool, SchemaOnly).await.unwrap();
     migrate(&pool, Bootstrap).await.unwrap();
     assert!(!versioned_writes(&pool).await.unwrap());

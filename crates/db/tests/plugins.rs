@@ -2,7 +2,7 @@ use wormation_db::{DEFAULT_TENANT_ID, PgPool, Uuid, plugins};
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn marketplace_upgrade_keeps_search_only(pool: PgPool) {
+async fn fresh_db_marketplace_upgrade_keeps_search_only(pool: PgPool) {
     use wormation_db::{MIGRATOR, marketplace::github};
     MIGRATOR.run_to(20261220193623, &pool).await.unwrap();
     let tenant = DEFAULT_TENANT_ID;

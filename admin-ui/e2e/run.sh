@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cargo build --locked -p wormation-server --bin wormation-server
-if [[ -n ${E2E_CONNECT_DRILL:-}${E2E_PLUGIN_NETWORK:-}${E2E_LOOP_DRILL:-}${E2E_PLUGIN_LINK:-} ]]; then
-  cargo build --locked -p wormation-worker --bin wormation-worker
-fi
-server="$(pwd)/${CARGO_TARGET_DIR:-target}/debug/wormation-server"
-if [[ ${CARGO_TARGET_DIR:-} = /* ]]; then
-  server="$CARGO_TARGET_DIR/debug/wormation-server"
+if [[ -n ${E2E_PREBUILT:-} ]]; then
+  # Only the CI smoke suite uses this bundle. Local drills also need a worker.
+  bundle="$(cd "$E2E_PREBUILT" && pwd)"
+  server="$bundle/wormation-server"
+  if [[ ! -x $server || ! -s $bundle/ui/index.html || ! -s $bundle/code.wasm ]]; then
+    echo "Incomplete browser test bundle: $bundle" >&2
+    exit 1
+  fi
+else
+  cargo build --locked -p wormation-server --bin wormation-server
+  if [[ -n ${E2E_CONNECT_DRILL:-}${E2E_PLUGIN_NETWORK:-}${E2E_LOOP_DRILL:-}${E2E_PLUGIN_LINK:-} ]]; then
+    cargo build --locked -p wormation-worker --bin wormation-worker
+  fi
+  server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/wormation-server"
 fi
 
 runtime="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/wormation-e2e.XXXXXX")"
@@ -38,7 +45,11 @@ if [[ ${E2E_NETWORK:-} == 1 ]]; then
 fi
 node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))' > "$runtime/oidc.key"
 
-pnpm -C admin-ui exec vite build --outDir "$runtime/ui" --emptyOutDir --logLevel warn
+if [[ -n ${E2E_PREBUILT:-} ]]; then
+  cp -R "$bundle/ui" "$runtime/ui"
+else
+  pnpm -C admin-ui exec vite build --outDir "$runtime/ui" --emptyOutDir --logLevel warn
+fi
 postgres="$(docker run --detach --rm --publish 127.0.0.1::5432 \
   -e POSTGRES_USER=wormation -e POSTGRES_PASSWORD=wormation -e POSTGRES_DB=wormation \
   "postgres:${E2E_POSTGRES_MAJOR:-18}-alpine")"

@@ -2,7 +2,7 @@ use wormation_db::{DEFAULT_TENANT_ID, MIGRATOR, MigrationMode, PgPool, migrate, 
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn first_admin_is_atomic_and_never_reopens(pool: PgPool) {
+async fn fresh_db_first_admin_is_atomic_and_never_reopens(pool: PgPool) {
     migrate(&pool, MigrationMode::Bootstrap).await.unwrap();
     assert!(users::setup_available(&pool).await.unwrap());
     sqlx::query("UPDATE tenants SET local_login=false")
@@ -43,7 +43,7 @@ async fn first_admin_is_atomic_and_never_reopens(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn first_admin_empty_upgrade_requires_operator(pool: PgPool) {
+async fn fresh_db_first_admin_empty_upgrade_requires_operator(pool: PgPool) {
     MIGRATOR.run_to(20261218110000, &pool).await.unwrap();
     migrate(&pool, MigrationMode::Bootstrap).await.unwrap();
     assert!(!users::setup_available(&pool).await.unwrap());
@@ -56,7 +56,7 @@ async fn first_admin_empty_upgrade_requires_operator(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn first_admin_rollback_and_cli_creation(pool: PgPool) {
+async fn fresh_db_first_admin_rollback_and_cli_creation(pool: PgPool) {
     migrate(&pool, MigrationMode::Bootstrap).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("INSERT INTO users (tenant_id,email,display_name,password_hash) VALUES ($1,'oidc@example.test','Test','')")

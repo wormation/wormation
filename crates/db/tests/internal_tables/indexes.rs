@@ -322,7 +322,7 @@ async fn collections_keep_legacy_selections_and_paged_membership(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn upgrade_and_schema_locks_preserve_existing_columns(pool: PgPool) {
+async fn fresh_db_upgrade_and_schema_locks_preserve_existing_columns(pool: PgPool) {
     wormation_db::MIGRATOR
         .run_to(20261221190000, &pool)
         .await

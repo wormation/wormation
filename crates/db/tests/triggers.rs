@@ -613,7 +613,7 @@ async fn a_source_from_a_newer_release_does_not_block_other_triggers(pool: PgPoo
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn strava_links_move_to_callback_accounts_with_their_age(pool: PgPool) {
+async fn fresh_db_strava_links_move_to_callback_accounts_with_their_age(pool: PgPool) {
     use wormation_db::{DEFAULT_TENANT_ID as TENANT, MIGRATOR, triggers::callback_ingress};
     MIGRATOR.run_to(20261223190000, &pool).await.unwrap();
     sqlx::query(

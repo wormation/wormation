@@ -146,32 +146,57 @@ jobs:
             echo "targets=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Keep compiled dependencies, not workspace binaries or incremental state.
-      # Only successful main pushes seed the cache shared with browser-smoke.
+      # rust-cache fingerprints dependencies itself. Keep its restore prefix
+      # stable across workspace version bumps. The PG18 job also caches Clippy.
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: wormation-debug-v1-${{ hashFiles('Cargo.lock') }}
+          shared-key: wormation-debug-v2
           cache-targets: ${{ steps.rust-space.outputs.targets == 'true' }}
           env-vars: ImageOS
           cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ matrix.postgres == 18 && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Format
+        if: matrix.postgres == 18
         run: cargo fmt --all --check
 
       - name: Clippy
+        if: matrix.postgres == 18
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # Includes the Postgres-backed tests that `just test` skips (#[ignore]).
-      - name: Tests (with Postgres)
+      - name: Build Code component
         run: |
           rustup target add wasm32-wasip2
           cargo build --locked -p wormation-code-plugin --target wasm32-wasip2 --release --target-dir target
-          export E2E_CODE_COMPONENT="$PWD/target/wasm32-wasip2/release/wormation_code_plugin.wasm"
-          test -s "$E2E_CODE_COMPONENT"
-          cargo test --workspace --locked -- --include-ignored
+          component="$PWD/target/wasm32-wasip2/release/wormation_code_plugin.wasm"
+          test -s "$component"
+          echo "E2E_CODE_COMPONENT=$component" >> "$GITHUB_ENV"
+
+      - name: Empty database and upgrade tests
+        run: |
+          python3 scripts/check-test-databases.py
+          cargo test --workspace --locked -- --include-ignored fresh_db_
+
+      # SQLx creates each test database from template1. Only change the
+      # disposable job service, after all tests requiring an empty DB finish.
+      - name: Prepare migrated SQLx template
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U wormation -T template0 wormation_ci_seed
+          # cargo test --workspace builds the examples with the test dependencies.
+          target/debug/examples/ci_seed
+          docker exec -i "$POSTGRES_CONTAINER" psql -U wormation -d wormation -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER DATABASE template1 RENAME TO wormation_empty;
+          ALTER DATABASE wormation_ci_seed RENAME TO template1;
+          ALTER DATABASE template1 IS_TEMPLATE true;
+          SQL
+
+      - name: Tests (with Postgres)
+        run: cargo test --workspace --locked -- --include-ignored --skip fresh_db_
       - name: Verify the node reference against the runtime registry
+        if: matrix.postgres == 18
         run: |
           WORMATION_DOCS_INVENTORY="$PWD/target/registry.json" cargo test --locked -p wormation-integrations --test node_icons
           python3 docs/node-reference.py target/registry.json --check
@@ -230,8 +255,8 @@ jobs:
       - name: Build
         run: pnpm -C admin-ui build
 
-  browser-smoke:
-    name: Browser smoke (Playwright)
+  browser-build:
+    name: Build browser test stack
     needs: changes
     if: needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-latest
@@ -247,10 +272,12 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Install pnpm
+      - &install-pnpm
+        name: Install pnpm
         run: npm install --global "pnpm@${PNPM_VERSION}"
 
-      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      - &install-just
+        uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
         with:
           just-version: '1.59.0'
 
@@ -259,36 +286,89 @@ jobs:
       - name: Restore Rust dependencies for the test server
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: wormation-debug-v1-${{ hashFiles('Cargo.lock') }}
+          shared-key: wormation-debug-v2
           cache-targets: ${{ steps.rust-space.outputs.targets == 'true' }}
           env-vars: ImageOS
           cache-bin: false
           save-if: false
 
+      - name: Build server, Code component and Admin UI
+        run: |
+          cargo build --locked -p wormation-server --bin wormation-server
+          rustup target add wasm32-wasip2
+          just plugin-code
+          pnpm install --frozen-lockfile
+          pnpm -C admin-ui exec vite build --outDir "$RUNNER_TEMP/ui" --emptyOutDir --logLevel warn
+          # Preserve executable permissions and hidden UI assets across runners.
+          tar --zstd -cf "$RUNNER_TEMP/browser.tar.zst" \
+            -C "$PWD/target/debug" wormation-server -C "$PWD/target" code.wasm -C "$RUNNER_TEMP" ui
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-stack
+          path: ${{ runner.temp }}/browser.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+  browser-shard:
+    name: Playwright (${{ matrix.shard }}/4)
+    needs: browser-build
+    runs-on: ubuntu-latest
+    cache-mode: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - *install-pnpm
+      - *install-just
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-stack
+          path: ${{ runner.temp }}
       - name: Install dependencies and Chromium
         run: |
+          mkdir "$RUNNER_TEMP/stack"
+          tar --zstd -xf "$RUNNER_TEMP/browser.tar.zst" -C "$RUNNER_TEMP/stack"
+          echo "E2E_PREBUILT=$RUNNER_TEMP/stack" >> "$GITHUB_ENV"
           pnpm install --frozen-lockfile
           pnpm -C admin-ui exec playwright install --with-deps chromium
 
       - name: Verify browser setup on an empty installation
+        if: matrix.shard == 1
         run: E2E_FIRST_ADMIN=1 just test-e2e first-admin.spec.ts
 
-      - name: Run browser smoke test
-        run: |
-          rustup target add wasm32-wasip2
-          just plugin-code
-          test -s "$PWD/target/code.wasm"
-          E2E_CODE_COMPONENT="$PWD/target/code.wasm" just test-e2e
+      - name: Run browser smoke tests
+        run: E2E_CODE_COMPONENT="$E2E_PREBUILT/code.wasm" just test-e2e --shard=${{ matrix.shard }}/4
 
       - name: Verify approval notifications with isolated delivery fixtures
+        if: matrix.shard == 3
         run: E2E_VERSIONED=1 E2E_NOTIFICATIONS=1 just test-e2e approval-notices.spec.ts
 
       - name: Upload browser diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: browser-smoke-diagnostics
+          name: browser-smoke-diagnostics-${{ matrix.shard }}-${{ github.run_attempt }}
           path: target/browser-smoke
+
+  # Keep the existing check name for branch protection.
+  browser-smoke:
+    name: Browser smoke (Playwright)
+    needs: [changes, browser-build, browser-shard]
+    if: ${{ !cancelled() && needs.changes.outputs.browser == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all shards
+        run: test "${{ needs.browser-shard.result }}" = success
 
   licenses:
     name: Licenses (free software only)
@@ -397,7 +477,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.benchmark == 'true'
     runs-on: ubuntu-latest
-    cache-mode: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -411,11 +490,20 @@ jobs:
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
 
+      - name: Cache benchmark driver dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wormation-bench-v1
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
       # Only the benchmark's two disposable test images are built here.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver: docker-container
 
+      # Both final images copy from the same build and runtime stages. Export
+      # those layers once; the worker only has to repeat its last COPY.
       - name: Build benchmark images
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
@@ -424,6 +512,10 @@ jobs:
           targets: |
             server
             worker
+          set: |
+            server.cache-from=type=gha,scope=bench-rust
+            worker.cache-from=type=gha,scope=bench-rust
+            ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'server.cache-to=type=gha,scope=bench-rust,mode=max,ignore-error=true' || '' }}
           load: true
         env:
           IMAGE_PREFIX: wormation-bench

@@ -25,6 +25,6 @@ test('signed-in account menu opens notices', async ({ page }) => {
   await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('button', { name: 'Account menu' }).click()
-  await page.getByText('Open-source licenses', { exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open-source licenses', exact: true }).click()
   await expect(page.getByRole('searchbox')).toBeVisible()
 })

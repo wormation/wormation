@@ -23,7 +23,7 @@ async fn create_in(pool: &PgPool, name: &str, parent: Uuid) -> Result<Option<Sch
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn table_folders_migrate_existing_catalogs_and_provision_new_tenants(pool: PgPool) {
+async fn fresh_db_table_folders_migrate_existing_catalogs_and_provision_new_tenants(pool: PgPool) {
     wormation_db::MIGRATOR
         .run_to(20261213004000, &pool)
         .await

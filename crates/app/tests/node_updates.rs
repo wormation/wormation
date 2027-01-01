@@ -154,7 +154,7 @@ fn configuration_migrations_preserve_bindings_and_skip_intermediate_versions() {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn built_in_review_is_bound_to_the_saved_selection_and_worker_fleet(pool: PgPool) {
+async fn fresh_db_built_in_review_is_bound_to_the_saved_selection_and_worker_fleet(pool: PgPool) {
     wormation_db::migrate(&pool, wormation_db::MigrationMode::Bootstrap)
         .await
         .unwrap();
@@ -284,7 +284,7 @@ async fn built_in_review_is_bound_to_the_saved_selection_and_worker_fleet(pool: 
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn built_in_updates_cover_drafts_and_published_versions(pool: PgPool) {
+async fn fresh_db_built_in_updates_cover_drafts_and_published_versions(pool: PgPool) {
     wormation_db::migrate(&pool, wormation_db::MigrationMode::Bootstrap)
         .await
         .unwrap();

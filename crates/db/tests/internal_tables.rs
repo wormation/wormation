@@ -655,7 +655,7 @@ async fn byte_limited_pages_and_concurrent_link_or_delete_keep_all_rows_consiste
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn upgrade_keeps_legacy_row_order_and_appends_new_rows(pool: PgPool) {
+async fn fresh_db_upgrade_keeps_legacy_row_order_and_appends_new_rows(pool: PgPool) {
     wormation_db::MIGRATOR
         .run_to(20261212033000, &pool)
         .await
@@ -769,7 +769,7 @@ async fn upgrade_keeps_legacy_row_order_and_appends_new_rows(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn upgrade_provisions_the_catalog_for_existing_and_new_tenants(pool: PgPool) {
+async fn fresh_db_upgrade_provisions_the_catalog_for_existing_and_new_tenants(pool: PgPool) {
     wormation_db::MIGRATOR
         .run_to(20261212031000, &pool)
         .await

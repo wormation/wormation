@@ -37,7 +37,7 @@ async fn save_flow(pool: &PgPool, id: Option<Uuid>, environment: &str) -> Uuid {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn environment_catalog_backfills_current_references(pool: PgPool) {
+async fn fresh_db_environment_catalog_backfills_current_references(pool: PgPool) {
     MIGRATOR.run_to(20261212020000, &pool).await.unwrap();
     sqlx::query(
         "INSERT INTO environment_variables (tenant_id, environment, name, value)

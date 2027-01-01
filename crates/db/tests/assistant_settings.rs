@@ -109,7 +109,7 @@ async fn palette_jobs_share_capacity_and_usage(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
-async fn migrates_selected_models_without_enabling_the_builtin_fallback(pool: PgPool) {
+async fn fresh_db_migrates_selected_models_without_enabling_the_builtin_fallback(pool: PgPool) {
     MIGRATOR.run_to(20261213006000, &pool).await.unwrap();
     let cases = [
         ("assistant-model", "selected-model", "credential-model"),

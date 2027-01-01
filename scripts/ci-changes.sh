@@ -38,6 +38,7 @@ classify() {
     examples/node-smoke-tests/*) need rust ui browser docs benchmark ;;
     examples/agent-skills/*) need rust browser ;;
     CHANGELOG.md) need rust ;;
+    scripts/check-test-databases.py) need rust ;;
 
     buf.yaml | buf.gen.yaml) need ui ;;
     package.json | pnpm-lock.yaml | pnpm-workspace.yaml) need ui browser licenses docs ;;
