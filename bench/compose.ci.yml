@@ -1,0 +1,19 @@
+# Use the same Ubuntu release as the runner that linked the binaries.
+x-runtime: &runtime
+  image: ubuntu:26.04
+  build: !reset null
+  user: "10001:10001"
+  environment:
+    XDG_CACHE_HOME: /tmp/wormation-cache
+    WORMATION_CODE_COMPONENT: /usr/local/bin/code.wasm
+  volumes:
+    - "${BENCH_PREBUILT:?Missing benchmark bundle}:/usr/local/bin:ro"
+    # The minimal Ubuntu image lacks the trust store required by reqwest.
+    - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+
+services:
+  server:
+    <<: *runtime
+    entrypoint: ["/usr/local/bin/wormation-server"]
+  worker:
+    <<: *runtime

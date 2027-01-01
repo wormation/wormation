@@ -43,6 +43,7 @@ jobs:
       installer: ${{ steps.detect.outputs.installer }}
       docs: ${{ steps.detect.outputs.docs }}
       benchmark: ${{ steps.detect.outputs.benchmark }}
+      benchmark_images: ${{ steps.detect.outputs.benchmark_images }}
     steps:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -255,11 +256,12 @@ jobs:
       - name: Build
         run: pnpm -C admin-ui build
 
-  browser-build:
-    name: Build browser test stack
+  smoke-build:
+    name: Build smoke test binaries
     needs: changes
-    if: needs.changes.outputs.browser == 'true'
-    runs-on: ubuntu-latest
+    if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.benchmark == 'true'
+    # Match the glibc used by the consumers and bench/compose.ci.yml.
+    runs-on: ubuntu-26.04
     cache-mode: read
     steps:
       - name: Checkout repository
@@ -268,12 +270,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
+        if: needs.changes.outputs.browser == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - &install-pnpm
-        name: Install pnpm
+      - name: Install pnpm
+        if: needs.changes.outputs.browser == 'true'
         run: npm install --global "pnpm@${PNPM_VERSION}"
 
       - &install-just
@@ -283,7 +286,7 @@ jobs:
 
       - *rust-cache-space
 
-      - name: Restore Rust dependencies for the test server
+      - name: Restore Rust dependencies for smoke tests
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: wormation-debug-v2
@@ -292,17 +295,45 @@ jobs:
           cache-bin: false
           save-if: false
 
-      - name: Build server, Code component and Admin UI
+      - name: Build smoke test binaries and Code component
+        env:
+          BENCHMARK: ${{ needs.changes.outputs.benchmark }}
         run: |
-          cargo build --locked -p wormation-server --bin wormation-server
+          packages=(-p wormation-server)
+          if [[ $BENCHMARK == true ]]; then
+            packages+=(-p wormation-worker -p wormation-bench)
+          fi
+          cargo build --locked --bins "${packages[@]}"
           rustup target add wasm32-wasip2
           just plugin-code
+
+      # Preserve executable permissions and hidden UI assets across runners.
+      # Keep the worker and driver out of the four browser downloads.
+      - name: Package benchmark binaries
+        if: needs.changes.outputs.benchmark == 'true'
+        run: |
+          tar --zstd -cf "$RUNNER_TEMP/benchmark.tar.zst" \
+            -C "$PWD/target/debug" wormation-server wormation-worker wormation-bench \
+            -C "$PWD/target" code.wasm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.changes.outputs.benchmark == 'true'
+        with:
+          name: benchmark-stack
+          path: ${{ runner.temp }}/benchmark.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+      - name: Build Admin UI and package browser stack
+        if: needs.changes.outputs.browser == 'true'
+        run: |
           pnpm install --frozen-lockfile
           pnpm -C admin-ui exec vite build --outDir "$RUNNER_TEMP/ui" --emptyOutDir --logLevel warn
-          # Preserve executable permissions and hidden UI assets across runners.
           tar --zstd -cf "$RUNNER_TEMP/browser.tar.zst" \
             -C "$PWD/target/debug" wormation-server -C "$PWD/target" code.wasm -C "$RUNNER_TEMP" ui
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.changes.outputs.browser == 'true'
         with:
           name: browser-stack
           path: ${{ runner.temp }}/browser.tar.zst
@@ -313,8 +344,9 @@ jobs:
 
   browser-shard:
     name: Playwright (${{ matrix.shard }}/4)
-    needs: browser-build
-    runs-on: ubuntu-latest
+    needs: [changes, smoke-build]
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-26.04
     cache-mode: read
     strategy:
       fail-fast: false
@@ -328,7 +360,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - *install-pnpm
+      - name: Install pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
       - *install-just
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -363,7 +396,7 @@ jobs:
   # Keep the existing check name for branch protection.
   browser-smoke:
     name: Browser smoke (Playwright)
-    needs: [changes, browser-build, browser-shard]
+    needs: [changes, smoke-build, browser-shard]
     if: ${{ !cancelled() && needs.changes.outputs.browser == 'true' }}
     runs-on: ubuntu-latest
     steps:
@@ -474,8 +507,37 @@ jobs:
 
   benchmark-smoke:
     name: Benchmark smoke (50 webhook runs)
+    needs: [changes, smoke-build]
+    if: ${{ !cancelled() && needs.changes.outputs.benchmark == 'true' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require a successful smoke build
+        run: test "${{ needs.smoke-build.result }}" = success
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: benchmark-stack
+          path: ${{ runner.temp }}
+      - name: Unpack benchmark binaries
+        run: |
+          mkdir "$RUNNER_TEMP/stack"
+          tar --zstd -xf "$RUNNER_TEMP/benchmark.tar.zst" -C "$RUNNER_TEMP/stack"
+      - name: Require 50 successful webhook runs
+        env:
+          BENCH_PREBUILT: ${{ runner.temp }}/stack
+        run: &check-benchmark |
+          report="$RUNNER_TEMP/latency-small.json"
+          bash bench/run.sh latency-small --runs 50 --require-success --output "$report"
+          jq -e '.scenario == "latency-small" and .attempted == 50 and .errors == []' "$report"
+
+  # Test changes to image packaging against the real release build in parallel.
+  benchmark-images:
+    name: Benchmark smoke (release images)
     needs: changes
-    if: needs.changes.outputs.benchmark == 'true'
+    if: needs.changes.outputs.benchmark_images == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -483,27 +545,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust
-        run: |
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
-
-      - name: Cache benchmark driver dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: wormation-bench-v1
-          cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      # Only the benchmark's two disposable test images are built here.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver: docker-container
 
-      # Both final images copy from the same build and runtime stages. Export
-      # those layers once; the worker only has to repeat its last COPY.
       - name: Build benchmark images
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
@@ -512,16 +557,12 @@ jobs:
           targets: |
             server
             worker
-          set: |
-            server.cache-from=type=gha,scope=bench-rust
-            worker.cache-from=type=gha,scope=bench-rust
-            ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'server.cache-to=type=gha,scope=bench-rust,mode=max,ignore-error=true' || '' }}
           load: true
         env:
           IMAGE_PREFIX: wormation-bench
           IMAGE_TAG: local
 
-      - name: Check that all measured runs succeed
+      - name: Require 50 successful webhook runs
         env:
           BENCH_REUSE_IMAGES: "1"
-        run: bash bench/run.sh latency-small --runs 50 --require-success
+        run: *check-benchmark

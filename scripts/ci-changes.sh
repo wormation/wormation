@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Print which CI jobs the changes since a base commit need, as `job=true|false`.
 # Usage: scripts/ci-changes.sh [base]. Without a usable base, every job runs.
-# Unknown paths also run every job, so list a path here only to skip jobs.
+# Unknown paths run the full test suite. Rebuild release images separately
+# when their build definitions change or the comparison base is unavailable.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -45,8 +46,9 @@ classify() {
     deny.toml | LICENSE | scripts/licenses/*) need licenses ;;
     scripts/install.sh) need installer ;;
     docker/nginx.conf) need browser licenses installer ;;
+    docker/Dockerfile) need licenses installer benchmark benchmark_images ;;
     docker/*) need licenses installer benchmark ;;
-    docker-bake.hcl | .dockerignore) need licenses benchmark ;;
+    docker-bake.hcl | .dockerignore) need licenses benchmark benchmark_images ;;
     .github/workflows/images_publish.yml) need licenses ;;
     .github/workflows/docs_publish.yml) need docs ;;
 
@@ -57,7 +59,7 @@ classify() {
     bench/*) need rust benchmark ;;
 
     *)
-      echo "No rule for $1: running every job" >&2
+      echo "No rule for $1: running the full test suite" >&2
       need "${jobs[@]}"
       ;;
   esac
@@ -73,9 +75,9 @@ if [[ -n $base ]] && fork=$(git merge-base "$base" HEAD 2>/dev/null); then
   done <<< "$files"
 else
   echo "No base commit: running every job" >&2
-  need "${jobs[@]}"
+  need "${jobs[@]}" benchmark_images
 fi
 
-for job in "${jobs[@]}"; do
+for job in "${jobs[@]}" benchmark_images; do
   if [[ $selected == *" $job "* ]]; then echo "$job=true"; else echo "$job=false"; fi
 done

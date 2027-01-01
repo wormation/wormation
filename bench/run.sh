@@ -42,8 +42,24 @@ for backend in "${BENCH_QUEUE_BACKEND:-postgres}" "${BENCH_EVENT_BUS:-auto}"; do
   esac
 done
 
-cargo build --locked --release -p wormation-bench >&2
-driver="${CARGO_TARGET_DIR:-target}/release/wormation-bench"
+build=--build
+if [[ -n ${BENCH_PREBUILT:-} ]]; then
+  BENCH_PREBUILT=$(cd "$BENCH_PREBUILT" && pwd)
+  for file in wormation-server wormation-worker wormation-bench code.wasm; do
+    path="$BENCH_PREBUILT/$file"
+    if [[ ! -f $path || ! -s $path || ( $file != code.wasm && ! -x $path ) ]]; then
+      echo "Missing or unusable benchmark artifact: $path" >&2
+      exit 1
+    fi
+  done
+  compose+=(-f bench/compose.ci.yml)
+  build=--no-build
+  driver="$BENCH_PREBUILT/wormation-bench"
+else
+  cargo build --locked --release -p wormation-bench >&2
+  driver="${CARGO_TARGET_DIR:-target}/release/wormation-bench"
+  if [[ ${BENCH_REUSE_IMAGES:-0} == 1 ]]; then build=--no-build; fi
+fi
 
 # Only the uniquely named benchmark project is removed.
 cleanup() {
@@ -64,24 +80,24 @@ fi
 case "$scenario" in
   all | fork-join | asymmetric-fork | wide-fork) compose+=(--profile fork) ;;
 esac
-build=--build
 if [[ ${BENCH_QUEUE_BACKEND:-} == kafka || ${BENCH_EVENT_BUS:-} == kafka ]]; then
   "${compose[@]}" up -d --wait kafka >&2
 fi
-if [[ ${BENCH_REUSE_IMAGES:-0} == 1 ]]; then build=--no-build; fi
 "${compose[@]}" up -d --wait "$build" --scale "server=$servers" --scale "worker=$workers" >&2
 target="replica 1"
 if [[ $scenario == sync-webhook ]]; then target="all replicas"; fi
 export BENCH_TOPOLOGY="$servers server replicas (2 CPUs each; driver uses $target); $workers workers (2 CPUs, 4 run slots and ${BENCH_PARALLEL_NODE_SLOTS:-1} extra node slots each); Postgres 18 (2 CPUs); mock servers (1 CPU each); Postgres max_connections=${BENCH_PG_MAX_CONNECTIONS:-100}; queue=${BENCH_QUEUE_BACKEND:-postgres}; events=${BENCH_EVENT_BUS:-auto}"
 
-export BENCH_URL="http://$("${compose[@]}" port --index 1 server 8080)"
+export BENCH_URL
+BENCH_URL="http://$("${compose[@]}" port --index 1 server 8080)"
 export BENCH_REPLICA_URLS
 BENCH_REPLICA_URLS=$(
   for (( index=1; index<=servers; index++ )); do
     echo "http://$("${compose[@]}" port --index "$index" server 8080)"
   done | paste -sd ',' -
 )
-export BENCH_DATABASE_URL="postgres://bench:bench@$("${compose[@]}" port postgres 5432)/bench"
+export BENCH_DATABASE_URL
+BENCH_DATABASE_URL="postgres://bench:bench@$("${compose[@]}" port postgres 5432)/bench"
 export BENCH_WORKER_CONTAINERS
 BENCH_WORKER_CONTAINERS=$("${compose[@]}" ps -q worker | paste -sd ',' -)
 
@@ -105,7 +121,8 @@ if [[ -z ${BENCH_MACHINE:-} ]]; then
   host_cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)
   host_cpu=${host_cpu:-$(uname -m)}
   docker_host=$(docker info --format '{{.OperatingSystem}}; {{.Architecture}}; {{.NCPU}} CPUs; {{.MemTotal}} bytes RAM')
-  export BENCH_MACHINE="$(uname -s) $host_cpu; $docker_host"
+  export BENCH_MACHINE
+  BENCH_MACHINE="$(uname -s) $host_cpu; $docker_host"
 fi
 
 run() {

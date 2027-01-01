@@ -13,7 +13,9 @@ CI skips jobs whose inputs did not change. For example, a change to most docs
 pages runs only the docs build and the secret scan. Preview the selection for
 your commits with `bash scripts/ci-changes.sh origin/main`. The path rules are in
 that script. Update them when a job starts to read files from another area.
-Unknown paths run every job, and so does starting the CI workflow manually.
+Unknown paths run the full test suite. Changes to `docker/Dockerfile`,
+`docker-bake.hcl` or `.dockerignore` also run the benchmark against freshly
+built release images. A manual run or a missing comparison base selects all jobs.
 
 == Run CI tests locally
 
@@ -29,7 +31,8 @@ upgrade, use `#[sqlx::test(migrations = false)]` and prefix the function name
 with `fresh_db_`. Run `python3 scripts/check-test-databases.py` to check the
 naming convention.
 
-The browser job builds the server, Code component and Admin UI once.
+The browser and benchmark jobs share one build of the server and Code
+component. CI builds the Admin UI only when the browser suite is selected.
 Four runners each start their own stack with one Playwright worker. To
 reproduce the second shard with your local sources, install Chromium and
 the `wasm32-wasip2` Rust target, then run:
@@ -47,6 +50,24 @@ notifications each require a separate installation:
 ----
 E2E_FIRST_ADMIN=1 just test-e2e first-admin.spec.ts
 E2E_VERSIONED=1 E2E_NOTIFICATIONS=1 just test-e2e approval-notices.spec.ts
+----
+
+The benchmark smoke check runs `latency-small` with a server, two workers,
+PostgreSQL 18 and an HTTP mock. CI builds the worker and benchmark driver
+alongside the server and mounts the extracted `benchmark-stack` bundle
+read-only in the server and worker containers. The check requires 50 successful
+webhooks. Use `just bench` with its default release builds for timing comparisons.
+
+To reproduce the smoke check on Ubuntu 26.04 with the `wasm32-wasip2` target:
+
+[source,shell]
+----
+just target-check
+cargo build --locked --bins -p wormation-server -p wormation-worker -p wormation-bench
+just plugin-code
+mkdir -p target/benchmark-stack
+cp target/debug/wormation-{server,worker,bench} target/code.wasm target/benchmark-stack/
+BENCH_PREBUILT="$PWD/target/benchmark-stack" bash bench/run.sh latency-small --runs 50 --require-success
 ----
 
 == Test the coding agents
