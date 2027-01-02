@@ -52,6 +52,10 @@ pub fn definition_to_pb(def: FlowDefinition) -> (Vec<pb::FlowNode>, Vec<pb::Flow
                 y: pos.y,
                 settings: (!n.settings.is_default()).then(|| node_settings_to_pb(n.settings)),
                 name: n.name,
+                description: n.description.map(|value| pb::NodeDescription {
+                    text: value.text,
+                    display: Some(value.display),
+                }),
                 disabled: n.disabled,
                 pin_data_json: if n.pin_data.is_empty() {
                     String::new()
@@ -176,6 +180,15 @@ pub fn node_from_pb(n: &pb::FlowNode) -> Result<Node, Status> {
         config,
         disabled: n.disabled,
         name: n.name.trim().to_owned(),
+        description: match &n.description {
+            Some(value) => wormation_engine::NodeDescription::new(
+                &n.id,
+                value.text.clone(),
+                value.display.clone(),
+            )
+            .map_err(|error| Status::invalid_argument(error.to_string()))?,
+            None => None,
+        },
         pin_data: if n.pin_data_json.is_empty() {
             Default::default()
         } else {
@@ -531,9 +544,47 @@ pub fn node_state_to_pb(s: NodeState) -> pb::NodeRunState {
 }
 
 #[cfg(test)]
-mod icon_tests {
+mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn node_description_round_trip_and_validation() {
+        let mut node = pb::FlowNode {
+            id: "invoices".into(),
+            r#type: "core.noop".into(),
+            ..Default::default()
+        };
+        assert!(node_from_pb(&node).unwrap().description.is_none());
+        for mode in [None, Some("hover"), Some("icon"), Some("sticky")] {
+            node.description = Some(pb::NodeDescription {
+                text: "é".repeat(16_384),
+                display: mode.map(String::from),
+            });
+            let step = node_from_pb(&node).unwrap();
+            assert!(step.config.is_null());
+            let (nodes, _) = definition_to_pb(FlowDefinition {
+                nodes: vec![step.clone()],
+                edges: vec![],
+            });
+            assert_eq!(node_from_pb(&nodes[0]).unwrap(), step);
+            assert_eq!(step.description.unwrap().display, mode.unwrap_or("hidden"));
+        }
+        node.description = Some(pb::NodeDescription {
+            text: " \n ".into(),
+            display: None,
+        });
+        assert!(node_from_pb(&node).unwrap().description.is_none());
+        for (text, display) in [
+            ("é".repeat(16_385), None),
+            ("test".into(), Some("other".into())),
+        ] {
+            node.description = Some(pb::NodeDescription { text, display });
+            let error = node_from_pb(&node).unwrap_err();
+            assert_eq!(error.code(), tonic::Code::InvalidArgument);
+            assert!(error.message().contains("invoices"));
+        }
+    }
 
     fn descriptor(schema: serde_json::Value) -> NodeDescriptor {
         NodeDescriptor {

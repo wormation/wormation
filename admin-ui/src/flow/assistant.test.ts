@@ -12,7 +12,8 @@ function flow(pinDataJson = pin) {
   return create(FlowSchema, {
     id: 'flow', settings: { timezone: 'Europe/Berlin' },
     nodes: [
-      { id: 'split', type: 'core.if', pinDataJson, configJson: '{"edited":true}', behaviorVersion: 1 },
+      { id: 'split', type: 'core.if', pinDataJson, configJson: '{"edited":true}', behaviorVersion: 1,
+        description: { text: "Keep {{ $('split') }} literal", display: 'sticky' } },
       { id: 'other', type: 'core.noop', pinDataJson: '{"main":[]}' },
     ],
   })
@@ -57,6 +58,7 @@ test('rename carries exact local JSON; a replacement with the same ID loses its 
   expect(changes.added.map(node => node.id)).toEqual(['other'])
   expect(changes.changed).toEqual([])
   expect(appliedDraft(p, p.preview, p.mapping).nodes.map(node => node.pinDataJson)).toEqual([pin, ''])
+  expect(appliedDraft(p, p.preview, p.mapping).nodes[0].description).toEqual(p.base.nodes[0].description)
   expect(p.base).toEqual(flow())
   expect(p.preview.nodes[0]?.pinDataJson).not.toContain('private-marker')
 })

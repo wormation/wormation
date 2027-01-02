@@ -70,6 +70,9 @@ import { extractStep, isProcessingStep } from './extractStep'
 import { folderPath } from './directory'
 import { changeMode, controlled, loopContext, preset } from './iteration'
 import FrameNode from './FrameNode.vue'
+import AttachedDescription from './AttachedDescription.vue'
+import DescriptionPreview from './DescriptionPreview.vue'
+import { descriptionLayout } from './descriptionLayout'
 import LinkPanel from './LinkPanel.vue'
 import { isLink, leadsTo, linkAllowed, linkEdge, linkPeers, type LinkRole, linkRole, linkWire, unpairedLinks, withPeers } from './links'
 import { absolute, arrangeFrames, CACHE, descendants, GROUP, LOOP, members, ownsBody, steps, type Tile } from './frames'
@@ -138,6 +141,7 @@ const nodes = ref<Node<NodeData>[]>([])
 const nodeWarnings = useNodeDiagnostics(nodes)
 const edges = ref<Edge<EdgeData>[]>([])
 const canvasNodes = computed(() => new Map(nodes.value.map(n => [n.id, n])))
+const attachments = computed(() => descriptionLayout(canvasNodes.value))
 watch(canvasNodes, (current, previous) => {
   const revealed = [...current.values()].filter(n => !n.hidden && previous.get(n.id)?.hidden)
   if (revealed.length) void nextTick(() => updateNodeInternals(revealed.map(n => n.id)))
@@ -489,6 +493,7 @@ provide(loopContext, {
   },
 })
 watch(selectedId, id => {
+  flushNote()
   if (!id) detailsOpen.value = false
 })
 const eventTriggerKinds = new Set(['trigger.rss', 'trigger.file', 'trigger.imap', 'trigger.kafka', 'trigger.mqtt', 'trigger.rabbitmq', 'trigger.sse'])
@@ -590,13 +595,24 @@ function flushNote() {
   if (noteTimer) recordHistory()
 }
 
+function bufferTextEdit() {
+  clearTimeout(noteTimer)
+  noteTimer = setTimeout(recordHistory, 500)
+}
+
+function editDescription(description: NodeData['description']) {
+  if (readonly.value || !selected.value || paused.value?.nodeId === selected.value.id) return
+  if (selected.value.data.description?.text !== description?.text) bufferTextEdit()
+  else flushNote()
+  updateNodePresentation({ description })
+}
+
 function editNote(id: string, config: Config, resize?: ResizeParams) {
   if (readonly.value) return
   const previous = nodes.value.find(n => n.id === id)?.data
   if (previous?.type !== 'core.note') return
   if (!resize && previous.config.text !== config.text) {
-    clearTimeout(noteTimer)
-    noteTimer = setTimeout(recordHistory, 500)
+    bufferTextEdit()
   } else flushNote()
   const size = noteSize(config)
   const position = resize && { x: Math.round(resize.x), y: Math.round(resize.y) }
@@ -1220,7 +1236,7 @@ async function extractSelection(action: Extraction) {
       })) return
     }
     if (!unchanged()) throw new Error('The parent changed. Review the selection again.')
-    const { flow, warnings } = await flowClient.saveFlow({ flow: plan.child, folderId: folder })
+    const { flow, warnings } = await flowClient.saveFlow({ flow: plan.child, folderId: folder, supportsNodeDescriptions: true })
     if (!flow) throw new Error('Child draft was not saved.')
     childId = flow.id
     if (warnings.length || !unchanged()) throw new Error(warnings[0] ?? 'Review the child draft before publishing.')
@@ -1627,8 +1643,8 @@ function trackPointer(event: PointerEvent) {
     return
   }
   // Touch moves keep targeting the start handle, so hit-test by position.
-  const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.vue-flow__node')
-  hoverNodeId.value = hit?.dataset.id
+  const hit = document.elementFromPoint(event.clientX, event.clientY)
+  hoverNodeId.value = hit?.closest('[data-node-description]') ? undefined : hit?.closest<HTMLElement>('.vue-flow__node')?.dataset.id
 }
 
 /** Connection to the first free compatible port of `nodeId`, for a drag started at `from`. */
@@ -1681,6 +1697,7 @@ function onConnectEnd({ event, connectionState }: { event: MouseEvent | TouchEve
   const side = from.type
   const link: QuickAddLink = { nodeId: from.nodeId, port: port(from.id), side }
   const hit = document.elementFromPoint(point.clientX, point.clientY)
+  if (hit?.closest('[data-node-description]')) return
   // Released on a node's body: connect to its first free compatible port.
   const nodeId = hit?.closest<HTMLElement>('.vue-flow__node')?.dataset.id
   if (nodeId) {
@@ -2449,6 +2466,7 @@ function showDetails(id: string) {
 }
 
 function closeDetails() {
+  flushNote()
   detailsOpen.value = false
   canvas.value?.focus({ preventScroll: true })
 }
@@ -2464,6 +2482,12 @@ function openNodeDetails(id: string) {
   if (!node) return
   addSelectedNodes([node])
   showDetails(id)
+}
+
+async function openDescription(id: string) {
+  openNodeDetails(id)
+  await nextTick()
+  if (selectedId.value === id) nodePanel.value?.openDescription()
 }
 
 function resetControl(id: string) {
@@ -3300,7 +3324,7 @@ function executeWithEditedInput() {
   void start()
 }
 
-function updateNodePresentation(patch: Partial<Pick<NodeData, 'name' | 'pinData'>>) {
+function updateNodePresentation(patch: Partial<Pick<NodeData, 'name' | 'pinData' | 'description'>>) {
   if (readonly.value || !selectedId.value) return
   if (patch.pinData && boundLoop(selectedId.value)) {
     toast.info('Pin the seed before the loop instead of the pagination source.')
@@ -4496,6 +4520,19 @@ async function copyLocal() {
                 />
               </template>
             </FlowNode>
+            <DescriptionPreview
+              v-if="node.data.description?.display === 'hover' && node.data.description.text.trim()
+                && !dragging && !resizing && !connection.inProgress && !nodeMenu && !flowState.paneDragging && !flowState.userSelectionActive"
+              :key="`${id}:${node.id}`"
+              :text="node.data.description.text"
+            />
+            <AttachedDescription
+              v-if="node.data.description?.display === 'sticky'"
+              :placement="attachments.get(node.id)"
+              :name="node.data.name || store.resolve(node.data)?.displayName || node.id"
+              :text="node.data.description.text"
+              @open="openDescription(node.id)"
+            />
           </template>
           <Background />
           <Controls
@@ -4721,6 +4758,7 @@ async function copyLocal() {
       :can-run-from="canRunFrom(selected.id)"
       :run-error="runFailure?.node?.id === selected.id || (partialRun?.id === run.runId && partialRun?.nodeId === selected.id && partialRun.action === 'test') ? runFailure?.message : undefined"
       :name="selected.data.name"
+      :description="selected.data.description"
       :pinned="!!selected.data.pinData"
       :busy="runBusy"
       :test-problem="testProblem(selected.id)"
@@ -4743,6 +4781,7 @@ async function copyLocal() {
       @flush-note="flushNote"
       @update:settings="updateNodeSettings"
       @update:name="updateNodePresentation({ name: $event })"
+      @update:description="editDescription"
       @run="nodeAction(selected.id, $event)"
       @update:input-trigger="(trigger) => { if (trigger !== inputTriggerId) void clearSample(); inputTrigger = trigger }"
       @update:input-choice="inputChoice = $event"

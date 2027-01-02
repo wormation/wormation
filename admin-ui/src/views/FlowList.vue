@@ -597,6 +597,7 @@ async function loadDefinition(id: string) {
 
 async function saveCopy(flow: Flow, name: string, destination?: string, importDraft = false) {
   const { flow: saved } = await flowClient.saveFlow({
+    supportsNodeDescriptions: true,
     importDraft,
     flow: { name, enabled: false, settings: flow.settings, nodes: flow.nodes, edges: flow.edges },
     folderId: destination,

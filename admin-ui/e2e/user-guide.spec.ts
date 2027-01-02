@@ -239,7 +239,7 @@ test('illustrated guide tasks preserve editor, library, and table context', asyn
   const limit = page.getByLabel('Maximum items', { exact: true })
   await limit.fill('1')
   const nodePanel = page.locator('aside').filter({ has: page.getByRole('tab', { name: 'Parameters', exact: true }) })
-  await screenshot(page, 'flow-parameters.png', nodePanel, 500, 465)
+  await screenshot(page, 'flow-parameters.png', nodePanel, 500, 518)
   if (capture && (!captureOnly || captureOnly === 'date-formats.png')) {
     const mode = page.getByRole('group', { name: 'Maximum items value mode' })
     await mode.getByRole('button', { name: 'Expression', exact: true }).click()

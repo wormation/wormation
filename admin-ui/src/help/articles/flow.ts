@@ -331,10 +331,20 @@ export default {
       figures: [{
         file: 'flow-parameters.png',
         width: 420,
-        height: 465,
+        height: 518,
         alt: 'Limit node with Parameters selected and Maximum items set to 1.',
         caption: 'Parameters contains the settings for the selected node. Limit keeps up to the number of items you enter.',
       }],
+    },
+    {
+      title: 'Describe a step',
+      id: 'node-description',
+      paragraphs: [
+        'Double-click a node and choose Description. Explain why this step is here in Rich text or Markdown (up to 32 KiB). For a sticky note, Note edits the note itself and Description documents it separately.',
+        'Show on canvas starts at Hidden. Choose On hover for a short preview when you hover or focus the node, or Info icon for a button you can click or tap to read the description. Press Escape to dismiss the preview.',
+        'Attached sticky note keeps the description beside the node as you move it. Its dashed line carries no data. Select Open description to edit the same text. Choose Hidden to remove it from the canvas or clear the text to remove it from the draft.',
+        'Save the draft to share your edits. Anyone who can read the flow can read its descriptions, including hidden ones. Exports include them. Keep secrets out.',
+      ],
     },
     {
       title: 'Create a field from input data',

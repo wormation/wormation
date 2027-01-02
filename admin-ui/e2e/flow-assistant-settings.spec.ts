@@ -454,7 +454,8 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     await history.getByRole('button', { name: 'Undo' }).click()
     await expect(target).toHaveCount(0)
     await history.getByRole('button', { name: 'Redo' }).click()
-    await target.locator('.node-tile').dblclick({ force: true })
+    // Redo recenters the canvas. Wait for the restored tile to settle before clicking.
+    await target.locator('.node-tile').dblclick()
     const input = page.getByRole('region', { name: 'Input', exact: true })
     await expect(input).toContainText('Pinned')
     await input.getByRole('button', { name: 'Show values' }).click()

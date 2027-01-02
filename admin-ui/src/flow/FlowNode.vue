@@ -19,6 +19,7 @@ import { totalItems } from './runview'
 import { ERROR, bypassPort, inputPorts, outputPorts, portLabel } from './schema'
 
 import NoteBody from './NoteBody.vue'
+import DescriptionIcon from './DescriptionIcon.vue'
 import NotePalette from './NotePalette.vue'
 import { stickyNote, NOTE_MIN_WIDTH, NOTE_MIN_HEIGHT, NOTE_MAX_WIDTH, NOTE_MAX_HEIGHT } from './stickyNote'
 
@@ -85,7 +86,7 @@ watch(
   <div
     class="rm-node canvas-node-colors group/canvas-node"
     :style="isNote ? note.style : { '--node-accent': accent }"
-    :title="isNote ? id : undefined"
+    :title="isNote && data.description?.display !== 'hover' ? id : undefined"
     :class="[status && `is-${status}`, { recorded, selected, trigger: type?.trigger, unknown: !type && !compiling, compiling, note: isNote, 'is-disabled': data.disabled, 'connect-target': target?.valid, 'connect-invalid': target && !target.valid }]"
   >
     <template v-if="isNote && !readonly">
@@ -226,6 +227,13 @@ watch(
         <span v-else-if="!paused && (state?.status === 'succeeded' || (state?.status === 'skipped' && totalItems(state) > 0))">{{ totalItems(state) }}</span>
       </div>
 
+      <DescriptionIcon
+        v-if="data.description?.display === 'icon' && data.description.text.trim()"
+        :key="id"
+        :name="name || id"
+        :text="data.description.text"
+        :class="isNote ? 'absolute top-9 right-1' : data.pinData ? 'absolute top-3 left-2' : 'absolute top-1 left-5'"
+      />
       <slot name="actions" />
 
       <template

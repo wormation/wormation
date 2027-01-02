@@ -448,6 +448,7 @@ pub fn default_definition() -> FlowDefinition {
             id: "start".into(),
             kind: wormation_triggers::MANUAL.into(),
             name: String::new(),
+            description: None,
             pin_data: Default::default(),
             config: Value::Null,
             disabled: false,
@@ -683,6 +684,13 @@ pub enum Patch {
         node: String,
         name: String,
     },
+    /// Replace the Markdown description. Empty text clears it.
+    SetNodeDescription {
+        node: String,
+        text: String,
+        /// hidden (default), hover, icon or sticky.
+        display: Option<String>,
+    },
     /// Rename the flow.
     Rename {
         name: String,
@@ -893,6 +901,7 @@ fn apply_edits(
                     },
                     kind,
                     name: String::new(),
+                    description: None,
                     pin_data: Default::default(),
                     config,
                     disabled: false,
@@ -975,6 +984,15 @@ fn apply_edits(
             Patch::SetNodeName { node, name } => {
                 node_rename::validate_name(&name)?;
                 node_mut(definition, &node)?.name = name;
+            }
+            Patch::SetNodeDescription {
+                node,
+                text,
+                display,
+            } => {
+                node_mut(definition, &node)?.description =
+                    wormation_engine::NodeDescription::new(&node, text, display)
+                        .map_err(|error| Error::Invalid(error.to_string()))?;
             }
             Patch::Rename { name: replacement } => *name = replacement,
             Patch::Move { node, position } => {

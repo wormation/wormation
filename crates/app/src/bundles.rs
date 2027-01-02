@@ -790,6 +790,24 @@ mod tests {
     use wormation_nodes::BuiltinOptions;
 
     #[test]
+    fn node_descriptions_survive_bundle_export() {
+        let mut source = decode(include_str!(
+            "../../../examples/agent-skills/order-support.json"
+        ))
+        .unwrap();
+        source.flows[0].definition.nodes[0].description = wormation_engine::NodeDescription::new(
+            "start",
+            "  **literal** {{ $json.id }}  ".into(),
+            Some("sticky".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            decode(&canonical_json(&source).unwrap()).unwrap().flows,
+            source.flows
+        );
+    }
+
+    #[test]
     fn portable_database_routes_survive_export() {
         let smoke = decode(include_str!(
             "../../../examples/node-smoke-tests/20-databases-redis-and-s3-read-only-fixtures.json"

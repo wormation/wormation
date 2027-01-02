@@ -2,7 +2,7 @@
 import { create } from '@bufbuild/protobuf'
 import type { Edge, Node } from '@xyflow/vue'
 
-import { type Flow, FlowEdgeSchema, FlowNodeSchema, type NodeSettings } from '@/gen/wormation/v1/flow_pb'
+import { type Flow, FlowEdgeSchema, FlowNodeSchema, type NodeDescription, type NodeSettings } from '@/gen/wormation/v1/flow_pb'
 
 import { type Config, ERROR, MAIN } from './schema'
 import { noteSize } from './stickyNote'
@@ -20,6 +20,7 @@ export type NodeData = {
   disabled: boolean
   settings?: NodeSettings
   name?: string
+  description?: NodeDescription
   pinData?: string
   runtimePorts?: string[]
 }
@@ -89,6 +90,7 @@ export function toGraph(flow: Pick<Flow, 'nodes' | 'edges'>): { nodes: Node<Node
         data: {
           type: n.type, config, disabled: n.disabled, name: n.name, pinData: n.pinDataJson,
           behaviorVersion: n.behaviorVersion,
+          ...(n.description && { description: n.description }),
           ...(n.settings ? { settings: n.settings } : {}),
         },
       }
@@ -113,6 +115,7 @@ export function fromGraph(nodes: Node<NodeData>[], edges: Edge<EdgeData>[]) {
         configJson: n.data && Object.keys(n.data.config).length ? JSON.stringify(n.data.config) : '',
         settings: n.data?.settings,
         name: n.data?.name,
+        description: n.data?.description?.text.trim() ? n.data.description : undefined,
         pinDataJson: n.data?.pinData,
         disabled: n.data?.disabled,
         x: Math.round(n.parentId ? absolute(n, byId).x : n.position.x),

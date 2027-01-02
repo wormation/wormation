@@ -31,12 +31,13 @@ test('upgrade selected saved drafts, keep the old publication and retire only th
     return plugin.kinds[0]
   }
   const source = await install('1.0.0')
+  const description = { text: 'Keep {{ $json.name }} literal.', display: 'icon' }
   const drafts = []
   for (const name of ['Morning', 'Evening']) {
     const { flow } = await flows.saveFlow({ flow: {
       name, enabled: name === 'Morning',
       nodes: [{ id: 'start', type: 'trigger.start', configJson: '{}' },
-        { id: 'hello', type: source, name: 'Greeting', configJson: '{"greeting":"Welcome"}' }],
+        { id: 'hello', type: source, name: 'Greeting', configJson: '{"greeting":"Welcome"}', description }],
       edges: [{ from: 'start', to: 'hello' }],
     } }, caller)
     if (!flow) throw new Error('Missing flow')
@@ -66,6 +67,8 @@ test('upgrade selected saved drafts, keep the old publication and retire only th
   for (const draft of drafts) {
     const { flow } = await flows.getFlow({ id: draft.id }, caller)
     expect(flow?.nodes[1]?.type).toBe(target)
+    expect(flow?.nodes[1]?.description).toMatchObject(description)
+    expect(JSON.parse(flow?.nodes[1]?.configJson || '{}')).not.toHaveProperty('description')
     expect(flow?.publishedVersion).toBe(draft.publishedVersion)
     if (flow?.publishedVersion) {
       await versions.publishFlow({ flowId: flow.id, expectedDraftVersion: flow.draftVersion,
@@ -75,6 +78,7 @@ test('upgrade selected saved drafts, keep the old publication and retire only th
         flowId: flow.id, version: draft.draftVersion, expectedDraftVersion: flow.draftVersion,
       }, caller)
       expect(restored?.nodes[1]?.type).toBe(source)
+      expect(restored?.nodes[1]?.description).toMatchObject(description)
       await flows.archiveFlow({ id: flow.id }, caller)
       await open.click()
       await expect(dialog.getByLabel('Select Evening')).toBeDisabled()
@@ -87,7 +91,7 @@ test('upgrade selected saved drafts, keep the old publication and retire only th
       await expect(dialog.getByText(/1 of 1 drafts ready/)).toBeVisible()
       const { flow: current } = await flows.getFlow({ id: flow.id }, caller)
       if (!current) throw new Error('Missing restored draft')
-      await flows.saveFlow({ flow: { ...current, name: 'Updated evening' }, expectedDraftVersion: current.draftVersion }, caller)
+      await flows.saveFlow({ flow: { ...current, name: 'Updated evening' }, expectedDraftVersion: current.draftVersion, supportsNodeDescriptions: true }, caller)
       await dialog.getByRole('button', { name: /Apply to selected/ }).click()
       await expect(dialog.getByText(/Conflict:/)).toBeVisible()
       await dialog.getByLabel('Select Updated evening').check()

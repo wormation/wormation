@@ -17,7 +17,7 @@ export function safeLink(value: string) {
   return /^(https?:\/\/|mailto:)/i.test(value) && URL.canParse(value)
 }
 
-export function renderMarkdown(text: string, note = false) {
+function sanitizedBody(text: string, note: boolean) {
   if (!DOMPurify.isSupported) return null
   try {
     const body = DOMPurify.sanitize(markdown.parse(text, { async: false }), {
@@ -41,8 +41,21 @@ export function renderMarkdown(text: string, note = false) {
       }
       for (const input of body.querySelectorAll('input')) input.disabled = true
     }
-    return body.innerHTML
+    return body
   } catch {
     return null
   }
+}
+
+export function renderMarkdown(text: string, note = false) {
+  return sanitizedBody(text, note)?.innerHTML ?? null
+}
+
+/** Preserve word boundaries when flattening blocks for a plain-text tooltip. */
+export function markdownPreview(text: string) {
+  const body = sanitizedBody(text, true)
+  for (const el of body?.querySelectorAll('p,li,br,h1,h2,h3,h4,h5,h6,pre,td,th') ?? []) el.after(' ')
+  const plain = (body?.textContent || text).replace(/\s+/g, ' ').trim()
+  const chars = Array.from(plain)
+  return chars.length > 240 ? `${chars.slice(0, 239).join('')}…` : plain
 }

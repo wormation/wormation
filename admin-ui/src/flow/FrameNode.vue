@@ -9,6 +9,7 @@ import { canvasRun } from './nodeData'
 import { CACHE, LOOP, LOOP_AXIS_OFFSET, type Tile } from './frames'
 import { controlled } from './iteration'
 import { lookupMode } from './cache'
+import DescriptionIcon from './DescriptionIcon.vue'
 
 const props = defineProps<{ node: Pick<Tile, 'id' | 'data' | 'width' | 'height' | 'selected'>; count: number; readonly: boolean; total?: number }>()
 const emit = defineEmits<{ toggle: []; edit: []; add: [HTMLElement]; unwrap: []; 'resize-start': [ResizeParams]; 'resize-end': [ResizeParams] }>()
@@ -100,6 +101,12 @@ function add(event: MouseEvent) {
           </template>
         </div>
       </div>
+      <DescriptionIcon
+        v-if="node.data.description?.display === 'icon' && node.data.description.text.trim()"
+        :key="node.id"
+        :name="title"
+        :text="node.data.description.text"
+      />
       <button
         v-if="!readonly"
         class="nodrag"

@@ -1,10 +1,11 @@
+import { create } from '@bufbuild/protobuf'
 import { createClient } from '@connectrpc/connect'
 import { chooseFlowAction, enableAutosave } from './flowActions'
 import { createTestTransport } from './transport'
 import { mcpClient } from './mcpClient'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { FlowService, NodeDescriptionSchema } from '../src/gen/wormation/v1/flow_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
@@ -29,7 +30,7 @@ async function box(element: Locator) {
 
 const normalize = { keepOnlySet: true, assignments: [{ name: 'order', value: 'Order {{ $json.id }}' }] }
 const saveOrder = { keepOnlySet: true, assignments: [{ name: 'saved', value: '{{ $json.order }}' }] }
-async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | 'viewer', sample?: 'orders' | 'pinned' | 'split' | 'schedule') {
+async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | 'viewer', sample?: 'orders' | 'pinned' | 'split' | 'schedule' | 'documented') {
   if (!baseUrl) throw new Error('Missing base URL')
   const orders = sample === 'orders'
   const split = sample === 'split' || sample === 'schedule'
@@ -43,7 +44,8 @@ async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | '
       name: `Canvas ${crypto.randomUUID()}`,
       nodes: [
         sample === 'schedule' ? { id: 'start', type: 'trigger.cron', configJson: '{"expression":"0 9 * * *"}' }
-          : { id: 'start', type: 'trigger.start' },
+          : { id: 'start', type: 'trigger.start', description: sample === 'documented'
+            ? { text: `**Start here**\n\n${'Details '.repeat(200)}`, display: 'icon' } : undefined },
         orders ? { id: 'a', name: 'Normalize order', type: 'core.set', configJson: JSON.stringify(normalize), x: 250 }
           : { id: 'a', name: sample === 'schedule' ? 'Price' : '', type: 'core.noop', x: 250, pinDataJson: sample === 'pinned' ? '{"main":[{"id":99}]}' : '' },
         orders ? { id: 'b', type: 'core.set', configJson: JSON.stringify(saveOrder), x: 500 }
@@ -87,6 +89,262 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up()
   if (shift) await page.keyboard.up('Shift')
 }
+
+test.describe('node descriptions on touch screens', () => {
+  test.use({ hasTouch: true, colorScheme: 'dark', viewport: { width: 390, height: 844 } })
+  test('a viewer can read long text without editing', async ({ page, baseURL }) => {
+    await open(page, baseURL, 'viewer', 'documented')
+    const start = node(page, 'start')
+    await start.getByRole('button', { name: /Show description for/ }).tap()
+    const popover = page.getByRole('dialog', { name: 'Show description for Start', exact: true })
+    await expect(popover).toContainText('Start here')
+    await expect(popover).toBeInViewport({ ratio: 0.99 })
+    await page.keyboard.press('Escape')
+    await start.dblclick()
+    await page.getByRole('tab', { name: 'Description', exact: true }).tap()
+    await expect(page.getByRole('radio', { name: 'Info icon' })).toBeDisabled()
+    await expect(page.getByRole('radio', { name: 'Info icon' })).toBeChecked()
+    await expect(page.getByRole('toolbar', { name: 'Format description' })).toHaveCount(0)
+  })
+})
+
+test('node descriptions round-trip through MCP without changing execution', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'orders')
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  async function execute() {
+    const { flow: draft } = await flows.getFlow({ id: flow.id }, caller)
+    const { runId } = await runs.startRun({ flowId: flow.id, draft, inputJson: '{"id":"123"}' }, caller)
+    await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
+    const { state } = await runs.getRun({ runId }, caller)
+    const output = await runs.getNodeData({ runId, nodeId: 'b', side: DataSide.OUTPUT }, caller)
+    return {
+      order: state?.nodes.filter(n => n.status === 'succeeded').sort((a, b) => a.startedAt.localeCompare(b.startedAt)).map(n => n.nodeId),
+      items: output.itemsJson,
+    }
+  }
+  const before = await execute()
+  const client = async (scopes: string[]) => {
+    const api = await createClient(AuthService, transport).issueApiToken({ name: `Describe ${crypto.randomUUID()}`, scopes }, caller)
+    return mcpClient('http://127.0.0.1:18380/mcp', api.token)
+  }
+  const read = await client(['flows:read'])
+  const write = await client(['flows:read', 'flows:write'])
+  const version = Number(flow.draftVersion)
+  const request = {
+    id: flow.id, expected_draft_version: version,
+    operations: [{ op: 'set_node_description', node: 'a', text: "  {{ $('a') }}  " }],
+  }
+  expect((await read('patch_flow', request)).isError).toBeTruthy()
+  expect((await write('patch_flow', request)).isError).toBeFalsy()
+  expect((await write('patch_flow', request)).isError).toBeTruthy()
+  const pageOfNodes = await read('get_flow', { id: flow.id, node_offset: 1, limit: 1 })
+  expect(pageOfNodes.structuredContent).toMatchObject({
+    nodes: [{ id: 'a', description: { text: request.operations[0].text, display: 'hidden' } }],
+  })
+  expect(await execute()).toEqual(before)
+  expect((await write('patch_flow', { ...request, expected_draft_version: version + 1,
+    operations: [{ ...request.operations[0], text: '' }] })).isError).toBeFalsy()
+  const saved = (await flows.getFlow({ id: flow.id }, caller)).flow
+  expect(saved?.nodes.find(n => n.id === 'a')?.description).toBeUndefined()
+})
+
+test('node descriptions compare display-only conflicts without showing the body', async ({ page, baseURL, context }) => {
+  const { flow, caller, transport } = await open(page, baseURL)
+  const flows = createClient(FlowService, transport)
+  const text = 'Do not show this in comparisons'
+  const { flow: documented } = await flows.saveFlow({
+    flow: { ...flow, nodes: flow.nodes.map(n => n.id === 'start' ? { ...n, description: create(NodeDescriptionSchema, { text }) } : n) },
+    supportsNodeDescriptions: true, expectedDraftVersion: flow.draftVersion,
+  }, caller)
+  if (!documented) throw new Error('Missing documented draft')
+  await page.reload()
+  const peer = await context.newPage()
+  await peer.goto(page.url())
+  for (const [tab, mode] of [[page, 'On hover'], [peer, 'Info icon']] as const) {
+    await node(tab, 'start').dblclick()
+    await tab.getByRole('tab', { name: 'Description', exact: true }).click()
+    await tab.getByRole('radio', { name: mode }).check()
+  }
+  await page.getByRole('button', { name: /^Save draft/ }).click()
+  await peer.getByRole('button', { name: 'Compare', exact: true }).click()
+  const dialog = peer.getByRole('dialog')
+  await expect(dialog.getByRole('listitem')).toHaveText(['Node start: description differs'])
+  await expect(dialog).not.toContainText(text)
+  await peer.getByText('Keep editing', { exact: true }).click()
+  await expect(peer.getByRole('radio', { name: 'Info icon' })).toBeChecked()
+})
+
+test('node descriptions autosave, appear in publication review and follow the displayed run', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'orders')
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  const text = 'Review the invoice date'
+  const step = node(page, 'b')
+  await enableAutosave(page)
+  await step.dblclick()
+  await page.getByRole('tab', { name: 'Description', exact: true }).click()
+  await page.getByLabel('Description rich text').fill(text)
+  await page.getByRole('radio', { name: 'Attached sticky note' }).check()
+  await page.locator('[data-close-details]').click()
+  const getDraft = async () => (await flows.getFlow({ id: flow.id }, caller)).flow
+  await expect.poll(async () => (await getDraft())?.nodes[2].description?.display, { timeout: 10000 }).toBe('sticky')
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  const review = page.getByRole('dialog', { name: /^Publish version/ })
+  await expect(review.locator('dt').filter({ hasText: /^description$/ })).toHaveCount(1)
+  await expect(review).not.toContainText(text)
+  await page.keyboard.press('Escape')
+  const draft = await getDraft()
+  if (!draft) throw new Error('Missing saved draft')
+  const { runId } = await runs.startRun({ flowId: flow.id, draft, inputJson: '{"id":"123"}' }, caller)
+  await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
+  const versions = createClient(VersionService, transport)
+  const { flow: restored } = await versions.restoreVersion({
+    flowId: flow.id, expectedDraftVersion: draft.draftVersion, version: flow.draftVersion,
+  }, caller)
+  expect(restored?.nodes[2].description).toBeUndefined()
+  await expect(step.getByRole('note')).toHaveCount(0)
+  await page.goto(`/flows/${flow.id}?run=${runId}`)
+  await step.getByRole('button', { name: /Open description for/ }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Description' })).toContainText(text)
+  await expect(page.getByRole('radio', { name: 'Attached sticky note' })).toBeDisabled()
+  expect((await getDraft())?.nodes[2].description).toBeUndefined()
+})
+
+test('node descriptions on duplicate nodes can be edited and removed independently', async ({ page, baseURL }) => {
+  await open(page, baseURL)
+  const original = node(page, 'a')
+  const copy = node(page, 'noop1')
+  const close = page.locator('[data-close-details]')
+  await original.dblclick()
+  await page.getByRole('tab', { name: 'Description', exact: true }).click()
+  await page.getByLabel('Description rich text').fill('First step')
+  await page.getByRole('radio', { name: 'Attached sticky note' }).check()
+  await close.click()
+  await original.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Duplicate node', exact: true }).click()
+  await expect(copy.getByRole('note')).toContainText('First step')
+  const source = await box(node(page, 'start').locator('.vue-flow__handle-right').first())
+  const attachment = await box(copy.getByRole('note'))
+  await drag(page, { x: source.x + source.width / 2, y: source.y + source.height / 2 },
+    { x: attachment.x + attachment.width / 2, y: attachment.y + attachment.height / 2 })
+  await expect(page.locator('.vue-flow__edge')).toHaveCount(2)
+  await expect(page.getByRole('combobox', { name: 'Search nodes' })).toBeHidden()
+  await copy.getByRole('button', { name: /Open description for/ }).press('Enter')
+  await page.getByLabel('Description rich text').fill('Second step')
+  await close.click()
+  await expect(original.getByRole('note')).toContainText('First step')
+  await original.click({ position: { x: 16, y: 28 } })
+  await canvas(page).press('Delete')
+  await expect(original).toHaveCount(0)
+  await expect(canvas(page).getByRole('note')).toHaveCount(1)
+  await expect(copy.getByRole('note')).toContainText('Second step')
+})
+
+test('node descriptions follow grouped children and leave standalone notes independent', async ({ page, baseURL }) => {
+  await open(page, baseURL)
+  const step = node(page, 'a')
+  const note = node(page, 'note')
+  const details = page.getByRole('tab', { name: 'Description', exact: true })
+  const close = page.locator('aside').getByRole('button', { name: 'Close', exact: true })
+  await step.dblclick()
+  await details.click()
+  await page.getByRole('textbox', { name: 'Description rich text' }).fill('Belongs to A')
+  await page.getByRole('radio', { name: 'Attached sticky note' }).check()
+  await close.click()
+  const card = step.getByText('Belongs to A')
+  await expect(card).toBeVisible()
+  await step.click()
+  await node(page, 'b').click({ modifiers: ['Shift'] })
+  await step.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Group nodes' }).click()
+  const group = node(page, 'group1')
+  await details.click()
+  await page.getByRole('textbox', { name: 'Description rich text' }).fill('Group context')
+  await page.getByRole('radio', { name: 'Info icon' }).check()
+  await close.click()
+  const before = await box(card)
+  const heading = await box(group.locator('.frame-heading'))
+  await drag(page, { x: heading.x + 80, y: heading.y + 20 }, { x: heading.x + 140, y: heading.y + 60 })
+  await expect.poll(async () => (await box(card)).x).toBeGreaterThan(before.x + 30)
+  await group.getByRole('button', { name: 'Collapse frame' }).click()
+  await expect(card).toBeHidden()
+  await group.getByRole('button', { name: /Show description for/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('Group context')
+  await page.keyboard.press('Escape')
+  await group.getByRole('button', { name: 'Expand frame' }).click()
+  await expect(card).toBeVisible()
+  await note.dblclick()
+  await page.getByLabel('Note rich text').fill('Visible note')
+  await details.click()
+  await page.getByLabel('Description rich text').fill('Hidden context')
+  await close.click()
+  await expect(note).toContainText('Visible note')
+  await expect(note).not.toContainText('Hidden context')
+  await expect(page.locator('.vue-flow__edge')).toHaveCount(2)
+})
+
+test('node descriptions stay with the step and protect the draft from older writers', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'orders')
+  const flows = createClient(FlowService, transport)
+  const step = node(page, 'a')
+  const details = page.getByRole('tab', { name: 'Description', exact: true })
+  const close = page.locator('aside').getByRole('button', { name: 'Close', exact: true })
+  const icon = step.getByRole('button', { name: 'Show description for Normalize order' })
+  const card = step.getByRole('button', { name: 'Open description for Normalize order' })
+  await step.dblclick()
+  await details.click()
+  await page.getByText('Markdown', { exact: true }).click()
+  const editor = page.getByLabel('Description Markdown')
+  const text = '**Invoice** {{ $json.id }}'
+  await editor.fill(text)
+  await expect(page.getByRole('radio', { name: 'Hidden (default)' })).toBeChecked()
+  await expect(icon).toHaveCount(0)
+  await expect(card).toHaveCount(0)
+  await page.getByRole('radio', { name: 'On hover' }).check()
+  await close.click()
+  await step.hover()
+  await expect(page.getByRole('tooltip')).toContainText('Invoice {{ $json.id }}')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await step.focus()
+  await expect(page.getByRole('tooltip')).toBeVisible()
+  await step.press('Enter')
+  await details.click()
+  await page.getByRole('radio', { name: 'Info icon' }).check()
+  await close.click()
+  await icon.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Description for Normalize order' })).toContainText('Invoice')
+  await page.keyboard.press('Escape')
+  await expect(icon).toBeFocused()
+  await step.dblclick()
+  await details.click()
+  await page.getByRole('radio', { name: 'Attached sticky note' }).check()
+  await close.click()
+  await expect(card).toBeVisible()
+  await page.getByRole('button', { name: /^Save draft/ }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  const saved = (await flows.getFlow({ id: flow.id }, caller)).flow
+  if (!saved) throw new Error('Missing draft')
+  expect(saved.nodes.find(n => n.id === 'a')?.description).toMatchObject({ text, display: 'sticky' })
+  expect(saved.edges).toEqual(flow.edges)
+  await expect(flows.saveFlow({ flow, expectedDraftVersion: saved.draftVersion }, caller)).rejects.toThrow(/node descriptions/)
+  await page.reload()
+  await expect(page.locator('.vue-flow__node')).toHaveCount(4)
+  await card.click()
+  await expect(details).toBeFocused()
+  await expect(editor).toHaveValue(text)
+  await page.getByRole('button', { name: 'Expand node details' }).click()
+  await expect(editor).toHaveValue(text)
+  await page.getByRole('button', { name: 'Restore sidebar' }).click()
+  await editor.fill('')
+  await close.click()
+  await expect(card).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(card).toBeVisible()
+  await page.getByRole('button', { name: 'Redo', exact: true }).click()
+  await expect(card).toHaveCount(0)
+})
 
 for (const role of ['editor', 'viewer'] as const) {
   test(`replacement excludes ${role === 'editor' ? 'notes' : 'read-only views'}`, async ({ page, baseURL }) => {

@@ -115,6 +115,23 @@ pub fn compare(before: Option<&Version>, after: &Version, include_pins: bool) ->
             value
         };
         let mut changes = fields("", &presentation(old), &presentation(node));
+        if old.description != node.description {
+            let mode = |n: &wormation_engine::Node| {
+                n.description
+                    .as_ref()
+                    .map_or_else(|| "none".into(), |d| d.display.clone())
+            };
+            let before = mode(old);
+            let mut after = mode(node);
+            if before == after {
+                after.push_str(" (text changed)");
+            }
+            changes.push(Field {
+                name: "description".into(),
+                before,
+                after,
+            });
+        }
         changes.extend(fields("config.", &old.config, &node.config));
         if !changes.is_empty() {
             diff.changed_nodes.insert((*id).clone(), changes);
@@ -191,6 +208,29 @@ mod tests {
             definition: Json(serde_json::from_value(document).unwrap()),
             settings: Json(Default::default()),
             published_timezone: None,
+        }
+    }
+
+    #[test]
+    fn description_diff_omits_prose() {
+        let documented = |text: &str, display: &str| {
+            version(
+                1,
+                json!({
+                    "nodes": [{"id":"a","type":"core.noop","description":{"text":text,"display":display}}]
+                }),
+            )
+        };
+        let before = documented("private note", "hidden");
+        for after in [
+            documented("private note", "hover"),
+            documented("private edit", "hidden"),
+        ] {
+            let diff = compare(Some(&before), &after, false);
+            let field = &diff.changed_nodes["a"][0];
+            assert_eq!(field.name, "description");
+            assert_ne!(field.before, field.after);
+            assert!(!field.before.contains("private") && !field.after.contains("private"));
         }
     }
 

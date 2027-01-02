@@ -75,7 +75,7 @@ it('offers note-specific controls without execution tabs', async () => {
     global: { plugins: [createPinia()] },
   })
   await flushPromises()
-  expect(view.find('[role=tab]').exists()).toBe(false)
+  expect(view.findAll('[role=tab]').map(tab => tab.text())).toEqual(['Note', 'Description'])
   expect(view.get('strong').text()).toBe('Tip')
   expect(view.text()).toContain('Display name')
   expect(view.text()).toContain('Edit as JSON')

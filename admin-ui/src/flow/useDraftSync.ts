@@ -163,6 +163,7 @@ export function useDraftSync(editor: Editor) {
     problem.value = warning.value = ''
     try {
       const { flow, warnings } = await flowClient.saveFlow({
+        supportsNodeDescriptions: true,
         flow: editor.draft(), expectedDraftVersion: base, message: automatic ? 'Autosave' : '',
       })
       if (context.value !== owner || stopped.value) return outcome(sent)

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Flow editor:** Document any step in the Description tab. Keep the text
+  hidden on the canvas, preview it on hover or focus, show an info icon or
+  attach a sticky note. MCP clients can use `set_node_description` in `patch_flow`.
 - **Tables:** Download every row in the current filtered and sorted view or
   the entire table as CSV. Viewers can export too. Spreadsheet formula
   protection is on by default. MCP clients can use `export_internal_table_rows`.

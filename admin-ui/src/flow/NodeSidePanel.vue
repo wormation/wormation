@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Activity, Copy, Info, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SkipForward, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
 import { useMediaQuery, useStorage } from '@vueuse/core'
-import { computed, inject, nextTick, provide, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, provide, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 
 import NodeIcon from '@/components/NodeIcon.vue'
@@ -12,7 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type { NodeSettings, NodeType } from '@/gen/wormation/v1/flow_pb'
+import type { NodeDescription, NodeSettings, NodeType } from '@/gen/wormation/v1/flow_pb'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
 import { mappingContext } from './fields/mapping'
 import { fieldSegment } from './dataMapping'
@@ -36,6 +36,7 @@ import { cacheReason, lookupMode } from './cache'
 import { type Config, ERROR, legacyDatabase, outputPorts, rowExistsFilters } from './schema'
 import { expressionInputPage, expressionNodes, expressionRunFields, mappingTarget, type DataField, type InputPage, type InsertMapping } from './dataMapping'
 
+const DescriptionPanel = defineAsyncComponent(() => import('./DescriptionPanel.vue'))
 const props = defineProps<{
   nodeId: string
   warning?: string
@@ -65,6 +66,7 @@ const props = defineProps<{
   lookupBody?: boolean
   runError?: string
   name?: string
+  description?: NodeDescription
   pinned?: boolean
   busy?: boolean
   testProblem?: { reason: string; fix?: 'unpin' | 'refresh' }
@@ -89,6 +91,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   upgrade: [type?: string, samples?: unknown[]]
   'flush-note': []
+  'update:description': [NodeDescription]
   'update:config': [Config]; 'update:settings': [NodeSettings]; 'update:name': [string]
   'use-inline-loop': []
   run: [action: 'input' | 'test']; unpin: []; 'run-from': []
@@ -98,6 +101,7 @@ const emit = defineEmits<{
 }>()
 
 const tab = ref('params')
+watch(tab, () => emit('flush-note'))
 const input = computed(() => props.inputs.find(({ value }) => value === props.inputChoice) ?? props.inputs[0])
 // Every draft edit plans the pins again. Keep unchanged items so typing does not reload them.
 const pinnedInput = computed<{ sources?: DataView['sources']; key?: string }>((previous) => {
@@ -209,7 +213,12 @@ function openParameters() {
 }
 
 const parametersActive = computed(() => tab.value === 'params')
-defineExpose({ openOutput, openInput, openParameters, parametersActive, focusError, validateForTest })
+async function openDescription() {
+  tab.value = 'description'
+  await nextTick()
+  document.getElementById(editorId)?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus()
+}
+defineExpose({ openOutput, openInput, openParameters, openDescription, parametersActive, focusError, validateForTest })
 
 const assistant = inject(editorAssistant)
 const MIN_EDITOR_WIDTH = 320
@@ -310,7 +319,7 @@ const highlighted = ref<number>()
 watch(
   () => props.runId,
   (id) => {
-    if (id && tab.value === 'params' && props.readonly) tab.value = 'output'
+    if (id && !note.value && tab.value === 'params' && props.readonly) tab.value = 'output'
   },
   { immediate: true },
 )
@@ -776,29 +785,33 @@ const usage = computed(() => {
         v-model="tab"
         class="px-4 py-3"
       >
-        <TabsList
-          v-if="!note"
-          class="h-auto w-full shrink-0 flex-wrap [&>[role=tab]]:h-auto max-sm:[&_svg]:hidden"
-        >
+        <TabsList class="@container h-auto w-full shrink-0 flex-wrap [&>[role=tab]]:h-auto @max-[32rem]:[&_svg]:hidden @max-[26rem]:[&>[role=tab]]:px-1">
           <TabsTrigger value="params">
             <SlidersHorizontal aria-hidden="true" />
-            Parameters
+            {{ note ? 'Note' : 'Parameters' }}
           </TabsTrigger>
           <TabsTrigger
-            v-if="!lookupBody && (nodeType?.type !== 'core.cache' || lookupMode(config))"
+            v-if="!note && !lookupBody && (nodeType?.type !== 'core.cache' || lookupMode(config))"
             value="settings"
           >
             <Settings aria-hidden="true" />
             Settings
           </TabsTrigger>
+          <TabsTrigger value="description">
+            <Info aria-hidden="true" />
+            Description
+          </TabsTrigger>
           <TabsTrigger
-            v-if="!canMap"
+            v-if="!note && !canMap"
             value="input"
           >
             <LogIn aria-hidden="true" />
             Input
           </TabsTrigger>
-          <TabsTrigger value="output">
+          <TabsTrigger
+            v-if="!note"
+            value="output"
+          >
             <LogOut aria-hidden="true" />
             Output
           </TabsTrigger>
@@ -811,6 +824,14 @@ const usage = computed(() => {
           </TabsTrigger>
         </TabsList>
         <slot name="route-preview" />
+        <TabsContent value="description">
+          <DescriptionPanel
+            :description="description"
+            :readonly="readonly"
+            @change="emit('update:description', $event)"
+            @flush="emit('flush-note')"
+          />
+        </TabsContent>
         <TabsContent value="params">
           <details
             v-if="!readonly"

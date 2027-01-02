@@ -15,12 +15,14 @@ export function draftDiff(local: Flow, remote: Flow): string[] {
       const fields = []
       if (node.type !== other.type || node.behaviorVersion !== other.behaviorVersion) fields.push('type or pinned version')
       if (node.name !== other.name) fields.push('name')
+      if (node.description?.text !== other.description?.text ||
+        (node.description?.display ?? 'hidden') !== (other.description?.display ?? 'hidden')) fields.push('description')
       if (node.x !== other.x || node.y !== other.y) fields.push('position')
       if (node.disabled !== other.disabled) fields.push('enabled state')
       if (node.configJson !== other.configJson) fields.push('configuration')
       if (node.pinDataJson !== other.pinDataJson) fields.push('pinned data')
       if (JSON.stringify(node.settings) !== JSON.stringify(other.settings)) fields.push('settings')
-      if (fields.length) changes.push(`Node ${node.id}: ${fields.join(', ')} differ`)
+      if (fields.length) changes.push(`Node ${node.id}: ${fields.join(', ')} ${fields.length === 1 ? 'differs' : 'differ'}`)
     }
   }
   for (const id of saved.keys()) changes.push(`Saved only: node ${id}`)

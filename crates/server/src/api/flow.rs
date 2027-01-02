@@ -761,17 +761,39 @@ impl FlowService for FlowApi {
             .as_ref()
             .map(settings_from_pb)
             .transpose()?;
-        // A pre-time-zone client may replace other settings without sending this field.
+        // Guard older full-graph writers against dropping fields they cannot represent.
         let mut expected_version =
             (input.expected_draft_version != 0).then_some(input.expected_draft_version);
-        if let (Some(id), Some(settings)) = (id, settings.as_mut())
-            && settings.timezone.is_none()
+        if let Some(id) = id
+            && (!input.supports_node_descriptions
+                || settings.as_ref().is_some_and(|s| s.timezone.is_none()))
         {
             let current = application::get(&self.state.pool, tenant, id)
                 .await
                 .map_err(app_err)?;
-            settings.timezone = current.settings.timezone;
-            expected_version.get_or_insert(current.draft_version);
+            if !input.supports_node_descriptions
+                && current
+                    .definition
+                    .nodes
+                    .iter()
+                    .any(|n| n.description.is_some())
+            {
+                return Err(Status::failed_precondition(
+                    "This flow has node descriptions. Refresh or update your client before saving.",
+                ));
+            }
+            if let Some(settings) = &mut settings
+                && settings.timezone.is_none()
+            {
+                settings.timezone = current.settings.timezone;
+            }
+            // The conditional update must match the exact revision inspected above.
+            if expected_version.is_some_and(|version| version != current.draft_version) {
+                return Err(Status::failed_precondition(
+                    "flow changed while applying the edit; reload and try again",
+                ));
+            }
+            expected_version = Some(current.draft_version);
         }
         if id.is_some() && input.folder_id.is_some() {
             return Err(Status::invalid_argument(

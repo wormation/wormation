@@ -263,7 +263,8 @@ mod tests {
         serde_json::from_value(json!({
             "nodes": [
                 {"id": "start", "type": "trigger.start"},
-                {"id": "http1", "type": "core.http", "config": {"url": "http1"}},
+                {"id": "http1", "type": "core.http", "config": {"url": "http1"},
+                 "description": {"text": "Keep {{ $('http1') }} literal", "display": "sticky"}},
                 {"id": "http10", "type": "core.set", "config": {"assignments": [
                     {"name": "a", "value": "{{ $('http1').item.id }}"},
                     {"name": "b", "value": "{{ $('http1').linked().id + }}"}
@@ -284,6 +285,10 @@ mod tests {
     fn renames_connections_and_known_references() {
         let mut definition = flow();
         let result = rename(&mut definition, "http1", "createCampaign").unwrap();
+        assert_eq!(
+            definition.node("createCampaign").unwrap().description,
+            flow().node("http1").unwrap().description
+        );
         assert_eq!(result.connections, 2);
         let fields = |list: &[Reference]| -> Vec<String> {
             list.iter()

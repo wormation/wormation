@@ -914,6 +914,15 @@ message FlowNode {
   // Skip execution and forward incoming items unchanged.
   bool disabled = 9;
   optional uint32 behavior_version = 10;
+  // Author documentation for this instance, independent of node type help.
+  NodeDescription description = 11;
+}
+
+message NodeDescription {
+  // Markdown, at most 32768 UTF-8 bytes.
+  string text = 1;
+  // hidden (default), hover, icon or sticky.
+  optional string display = 2;
 }
 
 message NodeSettings {
@@ -1297,6 +1306,8 @@ message SaveFlowRequest {
   optional string folder_id = 4;
   // Allow unresolved credentials only when importing a new inactive draft.
   bool import_draft = 5;
+  // This writer understands node descriptions, including deliberate removals.
+  bool supports_node_descriptions = 6;
 }
 
 message SaveFlowResponse {

@@ -77,6 +77,13 @@ pub struct Node {
     pub behavior_version: Option<u32>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// Author documentation for this step. Never part of executable config.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_description"
+    )]
+    pub description: Option<NodeDescription>,
     #[serde(default)]
     pub config: serde_json::Value,
     /// Skip execution and forward incoming items unchanged.
@@ -94,6 +101,63 @@ pub struct Node {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub pin_data: BTreeMap<String, Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeDescription {
+    pub text: String,
+    #[serde(default = "hidden_display")]
+    pub display: String,
+}
+
+fn hidden_display() -> String {
+    "hidden".into()
+}
+
+impl NodeDescription {
+    pub fn new(
+        node: &str,
+        text: String,
+        display: Option<String>,
+    ) -> Result<Option<Self>, ValidationError> {
+        let value = Self {
+            text,
+            display: display.unwrap_or_else(hidden_display),
+        };
+        value.validate(node)?;
+        Ok((!value.text.trim().is_empty()).then_some(value))
+    }
+
+    fn problem(&self) -> Option<&'static str> {
+        if self.text.len() > 32_768 {
+            Some("description exceeds 32768 UTF-8 bytes")
+        } else if !matches!(
+            self.display.as_str(),
+            "hidden" | "hover" | "icon" | "sticky"
+        ) {
+            Some("description display must be hidden, hover, icon or sticky")
+        } else {
+            None
+        }
+    }
+
+    fn validate(&self, node: &str) -> Result<(), ValidationError> {
+        if let Some(reason) = self.problem() {
+            return Err(ValidationError::InvalidSettings {
+                node: node.into(),
+                reason,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn read_description<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<NodeDescription>, D::Error> {
+    // Keep malformed metadata until graph validation can identify its owner.
+    Ok(Option::<NodeDescription>::deserialize(d)?
+        .filter(|value| !value.text.trim().is_empty() || value.problem().is_some()))
 }
 
 fn behavior_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
@@ -478,6 +542,9 @@ impl FlowDefinition {
         let scope = target.map(|target| self.run_scope(target, stop_before));
         let mut output_ports = HashMap::new();
         for node in &self.nodes {
+            if let Some(description) = &node.description {
+                description.validate(&node.id)?;
+            }
             if scope
                 .as_ref()
                 .is_some_and(|scope| !scope.contains(node.id.as_str()))
@@ -798,6 +865,7 @@ mod tests {
             behavior_version: None,
             kind: kind.into(),
             name: String::new(),
+            description: None,
             pin_data: Default::default(),
             config: serde_json::Value::Null,
             disabled: false,
@@ -916,6 +984,37 @@ mod tests {
 
     /// `start` is the trigger, `if` has true/false, `merge` has input1/input2.
     struct Catalog;
+
+    #[test]
+    fn description_metadata_in_stored_definitions() {
+        use serde_json::json;
+        let decode = |description| {
+            serde_json::from_value::<FlowDefinition>(json!({
+                "nodes": [{"id":"invoices", "type":"start", "description":description}],
+                "edges": []
+            }))
+            .unwrap()
+        };
+        let blank = decode(json!({"text":" \n\t", "display":"sticky"}));
+        assert!(
+            serde_json::to_value(blank).unwrap()["nodes"][0]
+                .get("description")
+                .is_none()
+        );
+        let valid = decode(json!({"text":"  Late orders  "}));
+        assert!(valid.validate_draft(&Catalog).is_ok());
+        assert_eq!(
+            serde_json::to_value(valid).unwrap()["nodes"][0]["description"],
+            json!({"text":"  Late orders  ", "display":"hidden"})
+        );
+        for invalid in [
+            json!({"text":" ", "display":"unknown"}),
+            json!({"text":"é".repeat(16_385)}),
+        ] {
+            let error = decode(invalid).validate_draft(&Catalog).unwrap_err();
+            assert!(error.to_string().contains("invoices"));
+        }
+    }
 
     impl NodeCatalog for Catalog {
         fn check(&self, kind: &str) -> Result<(), String> {

@@ -25,6 +25,7 @@ export function replacementChoices(types: NodeType[], kind: string, trigger: boo
 export function freshData(previous: NodeData, type: NodeType): NodeData {
   return {
     definitionIndex: previous.definitionIndex,
+    ...(previous.description && { description: previous.description }),
     type: type.type, behaviorVersion: type.behaviorVersion, config: defaultConfig(type), disabled: false,
   }
 }

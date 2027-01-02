@@ -650,6 +650,7 @@ fn node(id: &str, kind: &str, config: Value) -> Node {
         behavior_version: None,
         kind: kind.into(),
         name: String::new(),
+        description: None,
         pin_data: Default::default(),
         config,
         disabled: false,

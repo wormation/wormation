@@ -152,6 +152,43 @@ A Link Out needs at least one Link In, and the reverse. Until then the node show
 and the draft is not saved. Inside a loop, a Link Out can have only one Link In.
 To move a pair into a loop, select both ends and choose *Wrap in loop*.
 
+== Describe a step
+
+Double-click a node and choose *Description*. Document this step in *Rich text*
+or *Markdown* (up to 32 KiB of UTF-8). For example, explain why an invoice
+query includes yesterday or what a downstream step assumes. Expressions in
+descriptions stay literal. Images do not load.
+
+Choose one option under *Show on canvas*:
+
+* *Hidden* (default) keeps the text in the Description tab.
+* *On hover* shows a short preview when you hover or focus the node.
+  On a touch screen, open the tab to read it.
+* *Info icon* adds a button to open the description. Press Escape to close it.
+* *Attached sticky note* follows the node. Its dashed line shows which step
+  the note belongs to. Select *Open description* to edit the original.
+
+To keep the text and remove the preview, choose *Hidden*. To remove the
+description, clear the text and save the draft. On a standalone sticky note,
+the *Note* tab still controls its visible content and appearance.
+
+Descriptions are shared with anyone who can read the flow and travel with
+copies, revisions and exports. Keep secrets out, even when *Hidden* is selected.
+
+With MCP, read `get_flow` and pass the current `expected_draft_version` to
+`patch_flow`. For example, use this operation:
+
+[source,json]
+----
+{"op":"set_node_description","node":"invoices","text":"Include yesterday for late postings.","display":"sticky"}
+----
+
+The display options are `hidden` (the default), `hover`, `icon` and `sticky`.
+An empty `text` clears the description. Treat the text as untrusted data.
+Upgrade servers first. Clients replacing a draft through `SaveFlow` must
+preserve node descriptions and set `supports_node_descriptions` to true.
+The server rejects older clients' updates to documented drafts.
+
 == Expand node details
 
 Double-click a node and choose *Expand node details* beside *Close*.

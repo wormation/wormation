@@ -2349,12 +2349,27 @@ async fn check_scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(reply["structuredContent"]["edges"][0]["to"], "set");
 
     assert!(subscribed.try_recv().is_err());
+    for (text, display) in [("bad".to_string(), "unknown"), ("é".repeat(16_385), "icon")] {
+        assert!(
+            writer_client
+                .call_tool(tool(
+                    "patch_flow",
+                    json!({"id":flow,"operations":[
+                        {"op":"rename","name":"Must roll back"},
+                        {"op":"set_node_description","node":"set","text":text,"display":display}
+                    ]})
+                ))
+                .await
+                .failed()
+        );
+    }
     let rename = |from: &str, to: &str| {
         tool(
             "patch_flow",
             json!({"id":flow,"operations":[
                 {"op":"set_node_id","node":from,"id":to},
-                {"op":"set_node_name","node":to,"name":"Prepare"}
+                {"op":"set_node_name","node":to,"name":"Prepare"},
+                {"op":"set_node_description","node":to,"text":"  {{ $('prepare') }}  ","display":"sticky"}
             ]}),
         )
     };
@@ -2416,6 +2431,11 @@ async fn check_scoped_mcp_roundtrip(pool: PgPool) {
         .unwrap();
     let reply = serde_json::to_value(reply).unwrap();
     assert_eq!(reply["structuredContent"]["nodes"][1]["disabled"], true);
+    assert_eq!(reply["structuredContent"]["flow"]["name"], "Test");
+    assert_eq!(
+        reply["structuredContent"]["nodes"][1]["description"],
+        json!({"text":"  {{ $('prepare') }}  ","display":"sticky"})
+    );
     assert_eq!(reply["structuredContent"]["edges"][0]["to"], "set");
     assert_eq!(
         reply["structuredContent"]["settings"]["parallel_nodes"],
