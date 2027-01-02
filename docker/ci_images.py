@@ -20,9 +20,13 @@ def build(root, arch, tag, commit, rehearsal):
     root.mkdir(parents=True, exist_ok=False)
     mode = os.environ.get("RELEASE_CACHE", "off")
     key, source = None, None
-    if mode in ("read", "write"):
+    enabled = mode in ("read", "write")
+    if enabled:
         key, source = cache.optional(cache.restore, cache.ROOT, arch) or (None, None)
-    local.build(root, tag, commit, [arch], True, rehearsal=rehearsal, cache_from=source)
+        if key and not source:
+            cache.optional(cache.seed, cache.ROOT, arch, key)
+    local.build(root, tag, commit, [arch], True, rehearsal=rehearsal, cache_from=source,
+                cache_arg=cache.SEED_ARG if enabled else None)
     # Each job uploads only its own CPU directory, including the final checksums.
     (root / "verified.json").rename(root / arch / "verified.json")
     if not rehearsal and mode == "write" and key and not source:

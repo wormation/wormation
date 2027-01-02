@@ -73,7 +73,12 @@ RUN pnpm -C admin-ui typecheck
 FROM chef AS wasm-deps
 RUN rustup target add wasm32-wasip2
 COPY --from=planner /src/recipe.json .
-RUN cargo chef cook --release --locked --target wasm32-wasip2 -p wormation-code-plugin
+ARG RELEASE_CARGO_SEED=0
+RUN --mount=type=cache,id=wormation-release-seed,target=/seed \
+    if [ "$RELEASE_CARGO_SEED" = 1 ] && [ -f /seed/ready ] && [ -d /seed/wasm ]; then \
+        (cp -a /seed/wasm target || rm -rf target) && rm -rf /seed/wasm; \
+    fi && \
+    cargo chef cook --release --locked --target wasm32-wasip2 -p wormation-code-plugin
 
 FROM wasm-deps AS wasm
 # Only these workspace members participate in the guest build.
@@ -85,7 +90,14 @@ RUN cargo build --release --locked --target wasm32-wasip2 -p wormation-code-plug
 FROM ${CHEF_IMAGE} AS native-deps
 WORKDIR /src
 COPY --from=planner /src/recipe.json .
-RUN cargo chef cook --release --locked -p wormation-server -p wormation-worker
+# The optional seed contains only compiled artifacts. Cargo checks the new
+# graph and the resulting layer must work on its own on the next runner.
+ARG RELEASE_CARGO_SEED=0
+RUN --mount=type=cache,id=wormation-release-seed,target=/seed \
+    if [ "$RELEASE_CARGO_SEED" = 1 ] && [ -f /seed/ready ] && [ -d /seed/native ]; then \
+        (cp -a /seed/native target || rm -rf target) && rm -rf /seed/native; \
+    fi && \
+    cargo chef cook --release --locked -p wormation-server -p wormation-worker
 
 # Export both dependency graphs from the same builder, without compiling
 # the application or running a second license/UI build.

@@ -27,9 +27,11 @@ The `RELEASE_CACHE` Actions repository variable controls `images_publish.yml`:
 | `read` | Import if available | Import if available |
 | `write` | Import; seed on a miss after verification | Import only |
 
-Rehearse with `read` before enabling `write`. Keep the GHCR package
-`wormation/wormation-buildcache` private and grant this repository Actions
-access. Only trusted publishers may write: BuildKit reuses executable code.
+Rehearse with `read` before enabling `write`. The current GHCR package
+`wormation/wormation-buildcache` is public. Treat all exported layers as
+public, including source files. Private storage would require a new package
+with Actions access for this repository. Only trusted publishers may write:
+BuildKit reuses executable code.
 The native jobs have read access and the existing publish job copies the
 verified layouts only after publishing the three indexes. The first eligible
 tag seeds each missing CPU; check the next tag for `CACHED` on both
@@ -48,6 +50,74 @@ working recipe for each CPU. For suspected corruption, set `RELEASE_CACHE`
 to `off`, remove the affected cache version and re-enable `write` after
 checking package access. A cache miss or failed transfer logs a warning;
 the standard image, notice, restart and release checks remain mandatory.
+
+### Reusing crates across recipe changes (2027-01-02)
+
+An exact hit still imports the current key directly. On a miss, the release
+builder tries one earlier stable tag: the highest version reachable from
+`HEAD^`. It skips the fallback if external `Cargo.lock` records changed or
+the Dockerfiles differ, except for the pinned transition from the v0.86.0
+Dockerfile to the first version with cache mounts.
+
+The builder reconstructs the earlier recipe from Git and verifies the OCI
+layout for its CPU. A separate `seed-cargo` stage copies only the two Cargo
+`target/` trees into a temporary mount. The current native and Wasm cooks
+run with `--locked`. Cargo checks which artifacts are fresh. A missing or
+incomplete seed leaves an ordinary cold build. Only a verified tag build
+in `write` mode can export the current recipe's self-contained cache.
+
+Look for `Seeding Cargo from`, `Cache seed:` and the **current** cooks'
+`Compiling` lines. `CACHED` on the earlier cooks only proves the seed was
+available. To replay locally, use an isolated v0.86.0 checkout with the
+candidate Dockerfile and scripts, full tag history, `regctl` and a fresh
+native `docker-container` builder selected via `BUILDX_BUILDER`. Run from
+the checkout root:
+
+```sh
+PYTHONPATH=docker python3 - <<'PY'
+import release_cache as cache
+arch = "arm64"  # match the native builder
+key, source = cache.restore(cache.ROOT, arch)
+if not source:
+    cache.seed(cache.ROOT, arch, key)
+cache.build_target(arch, "release-deps", "--build-arg", cache.SEED_ARG,
+                   "--progress", "plain", "--output", "type=cacheonly",
+                   *(["--cache-from", source] if source else []))
+PY
+```
+
+For a cold control, run only `build_target` on a separate fresh builder
+with `source = None`. Keep both builders disposable and remove them after
+the comparison. Production uses a fresh GitHub-hosted builder per CPU.
+
+#### v0.85.0 → v0.86.0 replay
+
+The [v0.86.0 release](https://github.com/wormation/wormation/actions/runs/53285280726)
+added `wormation-engine` to `wormation-dashboards`. The recipe changed,
+although all 912 external lockfile records stayed identical. Both hosted
+jobs missed. With the candidate, separate Apple silicon builders produced
+these local results using the v0.85.0 GHCR caches:
+
+| Linux ARM64 | Cold `release-deps` | Seeded full Bake |
+|---|---:|---:|
+| Native cook: external `Compiling` lines | 717 | 0 |
+| Wasm cook: external `Compiling` lines | 187 | 0 |
+| Native cook: Cargo elapsed | 149 s | 8.68 s |
+| Wasm cook: Cargo elapsed | 52.69 s | 6.07 s |
+
+These are individual Cargo stages in different builds. The stages overlap.
+Preparing the ARM64 seed from a previously downloaded 1,440,556,754-byte
+cache took 32.8 s, excluding the GHCR transfer. The three-image Bake took
+205.8 s. The images passed notice and restart checks, including v0.86.0
+at `c4ece683`. A new builder imported the resulting 1,440,632,932-byte
+cache and both dependency stages reported `CACHED`.
+
+Another fresh builder used that export to seed a build with `float_roundtrip`
+enabled on the Code plugin's `serde_json` dependency. The Wasm cook recompiled
+`serde_json`, `wormation-plugin-sdk` and `boa_engine`. The native cook
+reused all external crates. The original v0.85.0 → v0.86.0 replay on
+emulated Linux AMD64 also produced zero external compilations in both
+cooks. Hosted release performance still needs measurement.
 
 ### Reproducing the comparison
 

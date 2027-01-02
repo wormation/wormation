@@ -95,7 +95,7 @@ def verify_arch(directory, tag, commit, arch, env):
     command("bash", "docker/check-stack.sh", env=env)
 
 
-def build(root, tag, commit, arches, release, *, rehearsal=False, cache_from=None):
+def build(root, tag, commit, arches, release, *, rehearsal=False, cache_from=None, cache_arg=None):
     started = time.monotonic()
     check_tools(release)
     if release:
@@ -119,8 +119,10 @@ def build(root, tag, commit, arches, release, *, rehearsal=False, cache_from=Non
             env["FRESH_NOTICES"] = str(root / "notices" / arch)
         print(f"Building {tag} for linux/{arch}", flush=True)
         cache_options = []
-        if cache_from:
-            for service in ("server", "worker"):
+        for service in ("server", "worker"):
+            if cache_arg:
+                cache_options.extend(["--set", f"{service}.args.{cache_arg}"])
+            if cache_from:
                 cache_options.extend(["--set", f"{service}.cache-from={cache_from}"])
         command("docker", "buildx", "bake", "-f", "docker-bake.hcl", "--provenance=false",
                 "--set", f"*.platform=linux/{arch}", *cache_options,

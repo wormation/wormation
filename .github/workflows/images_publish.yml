@@ -64,6 +64,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/deny.tgz" --strip-components=1 -C "$RUNNER_TEMP" "$package/cargo-deny"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        id: release_builder
         with:
           driver: docker-container
       - name: Enable read-only access to the release cache
@@ -83,6 +84,7 @@ jobs:
         env:
           CHECK_RESTART: '1'
           RELEASE_CACHE: ${{ steps.cache.outcome == 'success' && vars.RELEASE_CACHE || 'off' }}
+          RELEASE_BUILDER: ${{ steps.release_builder.outputs.name }}
         run: python3 docker/ci_images.py build "${{ matrix.arch }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
