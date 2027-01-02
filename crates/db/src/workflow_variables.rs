@@ -16,6 +16,8 @@ pub enum Error {
     Conflict,
     #[error("kv.conflict: item {0}: key already exists or revision changed")]
     KvConflict(usize),
+    #[error("kv.invalid: item {0}: {1}")]
+    KvValue(usize, String),
     #[error("KV Store operation exceeds the run's permissions")]
     KvPermission,
     #[error("state.quota: storage limit exceeded")]
@@ -127,16 +129,14 @@ pub async fn execute(
             if !crate::internal_tables::Access::from_code(access).permits_kv(false) {
                 return Err(Error::KvPermission);
             }
-            crate::kv::exists(tx, tenant, manual, keys).await
+            crate::kv::exists(tx, tenant, keys).await
         }
         Operation::Kv(requests) => {
-            let writes = requests
-                .iter()
-                .any(|r| r.action != wormation_engine::state::KvAction::Get);
+            let writes = requests.iter().any(|r| !r.action.is_read());
             if !crate::internal_tables::Access::from_code(access).permits_kv(writes) {
                 return Err(Error::KvPermission);
             }
-            crate::kv::batch(tx, tenant, manual, requests, "workflow")
+            crate::kv::batch(tx, tenant, requests, "workflow")
                 .await
                 .map(Value::Array)
         }

@@ -7,6 +7,9 @@ import FormFieldRow from '@/components/FormFieldRow.vue'
 import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 import LogPreview from './fields/LogPreview.vue'
 import KvKeyPicker from './fields/KvKeyPicker.vue'
+import KvValueInput from '@/components/KvValueInput.vue'
+import { encodeKvValue, kvHint, kvPreviewIssue, kvText, kvTypes } from '@/lib/kvValue'
+import { fixedValue, isExpression } from './fields/expressionValue'
 import { mappingContext } from './fields/mapping'
 import { changeMode, loopContext, loopFields } from './iteration'
 
@@ -102,6 +105,11 @@ watch([() => props.nodeId, () => props.nodeType?.type], () => touched.value.clea
 
 function fieldError(field: Field) {
   const selection = value(field.name)
+  if (isKv.value && field.name === 'value' && kvKind.value !== 'auto'
+    && selection !== undefined && !isExpression(selection)
+    && encodeKvValue(kvKind.value, kvText(fixedValue(selection))) === undefined) {
+    return kvHint(kvKind.value)
+  }
   if (plugin.value && field.widget === 'columnMapping' && touched.value.has(field.name)
     && field.matchOperation && field.matchOperation === props.config.operation
     && (!Array.isArray(selection) || !selection.some((row: unknown) =>
@@ -145,6 +153,14 @@ function editedCredential() {
   if (hasPluginSelections(props.config)) updatePlugin({ ...props.config }, 'credential')
 }
 const isMerge = computed(() => props.nodeType?.type === 'core.merge')
+const isKv = computed(() => props.nodeType?.type === 'core.kvStore')
+const kvKind = computed(() => typeof props.config.valueType === 'string' ? props.config.valueType : 'auto')
+const freshSet = ref(false)
+watch(() => props.nodeId, () => { freshSet.value = false })
+function pickKey(key: string, type: string) {
+  const suggest = freshSet.value && props.config.operation === 'set' && props.config.value === undefined && kvTypes.has(type)
+  change(suggest ? { key, valueType: type } : { key })
+}
 const visibilityConfig = computed(() => isMerge.value
   ? { ...props.config, combineInputCount: inputPorts(props.nodeType, props.config).length }
   : props.config)
@@ -161,6 +177,7 @@ const optionFields = computed(() => plugin.value ? visible.value.filter(isPlugin
 const regularFields = computed(() => optionFields.value.length ? visible.value.filter(f => !isPluginOption(f)) : visible.value)
 
 function value(name: string) {
+  if (isKv.value && name === 'valueType') return kvKind.value
   if (props.nodeType?.type === 'core.network' && name === 'port' && props.config.operation === 'tls') {
     return props.config.port ?? 443
   }
@@ -196,6 +213,15 @@ const batchPreview = computed(() => {
 })
 
 function set(name: string, v: unknown) {
+  if (isKv.value) {
+    if (name === 'operation' && v === 'set' && props.config.operation !== 'set'
+      && props.config.value === undefined && props.config.valueType === undefined) {
+      freshSet.value = true
+      change({ operation: 'set', valueType: 'text' })
+      return
+    }
+    if (name === 'valueType' || name === 'value') freshSet.value = false
+  }
   if (props.nodeType?.type === 'core.transformText' && props.nodeType.behaviorVersion === 2
     && ((name === 'language' && v === '') || (name === 'operation' && v !== 'slug'))) {
     const next = { ...props.config, [name]: v }
@@ -298,7 +324,7 @@ function setRelation(relation: string | undefined, fromPicker: boolean) {
 }
 
 // Built-in nodes whose field descriptions are written for the form.
-const DESCRIBED = new Set(['core.log', 'core.splitOut', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap', 'integration.soap', 'integration.oracle', 'trigger.sse', 'trigger.webhook'])
+const DESCRIBED = new Set(['core.kvStore', 'core.log', 'core.splitOut', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap', 'integration.soap', 'integration.oracle', 'trigger.sse', 'trigger.webhook'])
 const remoteProtocol = computed(() => props.nodeType?.type === 'integration.sftp' ? 'sftp' : props.nodeType?.type === 'integration.ftp' ? 'ftp' : 'ssh')
 
 // JSON with expressions inside its values. Plain mode would save them as literal text.
@@ -521,10 +547,6 @@ function applyExpanded() {
         >
           This node has no parameters.
         </p>
-        <KvKeyPicker
-          v-if="nodeType?.type === 'core.kvStore' && !readonly"
-          @pick="key => change({ key })"
-        />
         <template v-if="nodeType?.type === 'core.variable'">
           <p class="text-xs text-muted-foreground">
             One operation per batch, using the first item. Test runs and live runs have separate values. Tenant values can be read and changed by every workflow. Never store secrets.
@@ -823,6 +845,7 @@ function applyExpanded() {
             :label="field.label"
             :model-value="value(field.name)"
             :prefer-expression="(!!dialect && field.name === 'parameters') || (!!nodeType && JSON_TEMPLATES[nodeType.type] === field.name)"
+            :preview-issue="isKv && field.name === 'value' ? result => kvPreviewIssue(kvKind, result) : undefined"
             :runtime-type="field.runtimeType"
             :map-path="mappedPath(field, config, all)"
             :binding="parameterExpression(config, field.name)"
@@ -832,8 +855,16 @@ function applyExpanded() {
             @map-path="setMappedPath(field.name, $event)"
           >
             <template #default="{ value: plainValue, update }">
+              <KvValueInput
+                v-if="isKv && field.name === 'value'"
+                :input-id="`${nodeId}-value`"
+                :type="kvKind"
+                :model-value="plainValue"
+                :readonly="readonly"
+                @update:model-value="update"
+              />
               <div
-                v-if="nodeType?.type === 'core.approval' && field.name === 'timeoutSeconds'"
+                v-else-if="nodeType?.type === 'core.approval' && field.name === 'timeoutSeconds'"
                 class="space-y-2"
               >
                 <select
@@ -970,6 +1001,24 @@ function applyExpanded() {
             :model-value="value(field.name)"
             @update:model-value="set(field.name, $event)"
           />
+          <KvKeyPicker
+            v-if="isKv && field.name === 'key' && !readonly"
+            :key="nodeId"
+            @pick="pickKey"
+          />
+          <p
+            v-if="isKv && field.name === 'operation' && (config.operation === 'set' || config.operation === 'delete')"
+            class="text-xs text-muted-foreground"
+          >
+            Manual and triggered runs share these keys. A test run can change or delete a value used by a live flow.
+            Try a separate key such as <code>sandbox.orders.pageSize</code>.
+          </p>
+          <p
+            v-if="isKv && field.name === 'valueType' && kvKind === 'null'"
+            class="text-xs text-muted-foreground"
+          >
+            Null keeps the key present with no value. Use Delete to remove it.
+          </p>
           <p
             v-if="nodeType?.type === 'core.approval' && field.name === 'timeoutSeconds'"
             class="muted"

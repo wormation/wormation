@@ -145,6 +145,7 @@ pub const TABLES: &[&str] = &[
     "flow_credentials",
     "workflow_variables",
     "kv_entries",
+    "kv_upgrade_conflicts",
     "workflow_dedup_keys",
     "workflow_dedup_baselines",
     "trigger_registrations",

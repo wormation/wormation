@@ -21,7 +21,7 @@ mod search;
 mod system;
 mod table;
 pub use kv::KvApi;
-pub use pb::kv_service_server::KvServiceServer;
+pub use pb::shared_kv_service_server::SharedKvServiceServer;
 mod team;
 mod trigger_sample;
 mod version;

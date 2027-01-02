@@ -12,6 +12,82 @@ use wormation_engine::state::{Condition, DedupPolicy, Operation, Stack, Variable
 use wormation_engine::{Edge, FlowDefinition, Node};
 use wormation_nodes::{BuiltinOptions, MAIN, Registry};
 
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn fresh_db_v085_kv_runs_resume_on_shared_values(pool: PgPool) {
+    use wormation_db::internal_tables::{Access, Authority};
+    wormation_db::MIGRATOR
+        .run_to(20270101140000, &pool)
+        .await
+        .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    sqlx::query(
+        "INSERT INTO kv_entries(tenant_id,manual,key,value,bytes,writer) VALUES
+        ($1,true,'both','1',1,'user'),($1,false,'both','2',1,'workflow')",
+    )
+    .bind(tenant)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut definition = alert_flow(1);
+    definition.nodes[1] = node(
+        "suppress",
+        "core.kvStore",
+        json!({"operation":"get","key":"both"}),
+    );
+    let flow = save(&pool, tenant, &definition).await;
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let start = Start {
+            table_authority: Authority {
+                access: Access::KvRead,
+                actor: None,
+            },
+            ..Start::new("manual", RunMode::Manual)
+        };
+        ids.push(
+            queue::enqueue(&pool, tenant, flow, start, &json!({}), None)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    let interrupted = queue::claim_next(&pool, "v085").await.unwrap().unwrap();
+    sqlx::query(
+        "UPDATE runs SET heartbeat_at=now()-interval '100 sec' WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(tenant)
+    .bind(interrupted.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let waiting = ids.iter().find(|id| **id != interrupted.id).unwrap();
+    sqlx::query("UPDATE runs SET status='waiting',run_after=now() WHERE tenant_id=$1 AND id=$2")
+        .bind(tenant)
+        .bind(waiting)
+        .execute(&pool)
+        .await
+        .unwrap();
+    wormation_db::migrate(&pool, wormation_db::MigrationMode::Bootstrap)
+        .await
+        .unwrap();
+    let upgraded = wormation_db::pool_options(5)
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    assert_eq!(queue::requeue_stale(&upgraded, 60, 10).await.unwrap(), 1);
+    let error = queue::claim_next(&pool, "v085").await.unwrap_err();
+    assert!(error.to_string().contains("requires an upgraded worker"));
+    for _ in 0..3 {
+        let run = queue::claim_next(&upgraded, "new").await.unwrap().unwrap();
+        let index = ids.iter().position(|id| *id == run.id).unwrap();
+        ids.swap_remove(index);
+        let items = finish(&upgraded, run).await;
+        assert_eq!(items[0]["kv"]["value"], 2);
+    }
+    assert!(ids.is_empty());
+}
+
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn kv_smoke_flow_runs_with_revision_checked_delete(pool: PgPool) {
@@ -56,7 +132,7 @@ async fn kv_smoke_flow_runs_with_revision_checked_delete(pool: PgPool) {
     assert_eq!(read[0]["kv"]["value"], 50);
     assert_eq!(removed[0]["kv"], json!({"key":"smoke.79","deleted":true}));
     assert!(
-        wormation_db::kv::get(&pool, tenant, true, "smoke.79")
+        wormation_db::kv::get(&pool, tenant, "smoke.79")
             .await
             .unwrap()
             .is_none()
@@ -66,51 +142,59 @@ async fn kv_smoke_flow_runs_with_revision_checked_delete(pool: PgPool) {
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn kv_exists_routes_unchanged_items_and_preserves_links(pool: PgPool) {
+    let pool = wormation_db::pool_options(5)
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
     use wormation_db::internal_tables::{Access, Authority};
     use wormation_engine::state::{KV_KIND, KvAction, KvRequest};
 
     let tenant = DEFAULT_TENANT_ID;
-    for (key, value, manual) in [
-        ("a", Value::Null, true),
-        ("b", json!(false), true),
-        ("expired", json!(1), true),
-        ("live", json!(0), false),
+    for (key, value) in [
+        ("a", Value::Null),
+        ("b", json!(false)),
+        ("expired", json!(1)),
+        ("live", json!(0)),
     ] {
         let request = KvRequest {
             key: key.into(),
             action: KvAction::Set {
+                value_type: wormation_engine::state::KvType::Auto,
                 value,
                 ttl: None,
                 preserve_expiry: false,
                 condition: Condition::Always,
             },
         };
-        wormation_db::kv::manage(&pool, tenant, manual, request)
+        wormation_db::kv::manage(&pool, tenant, request)
             .await
             .unwrap();
     }
-    sqlx::query(
-        "UPDATE kv_entries SET expires_at=now() WHERE tenant_id=$1 AND manual AND key='expired'",
-    )
-    .bind(tenant)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE kv_entries SET expires_at=now() WHERE tenant_id=$1 AND key='expired'")
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
     let input = json!([
         {"id":"A","key":"a","kv":{"keep":true}}, {"id":"B","key":"absent"},
         {"id":"C","key":"a"}, {"id":"D","key":"expired"},
         {"id":"E","key":"b"}, {"id":"F","key":"live"}
     ]);
-    let hits = [input[0].clone(), input[2].clone(), input[4].clone()];
-    let misses = [input[1].clone(), input[3].clone(), input[5].clone()];
+    let hits = [
+        input[0].clone(),
+        input[2].clone(),
+        input[4].clone(),
+        input[5].clone(),
+    ];
+    let misses = [input[1].clone(), input[3].clone()];
     for (mode, pass, expected) in [
         (
             "branches",
             "exists",
-            vec![("true", &hits), ("false", &misses)],
+            vec![("true", &hits[..]), ("false", &misses[..])],
         ),
-        ("filter", "exists", vec![(MAIN, &hits)]),
-        ("filter", "notExists", vec![(MAIN, &misses)]),
+        ("filter", "exists", vec![(MAIN, &hits[..])]),
+        ("filter", "notExists", vec![(MAIN, &misses[..])]),
     ] {
         let mut definition = FlowDefinition {
             nodes: vec![
@@ -178,7 +262,127 @@ async fn kv_exists_routes_unchanged_items_and_preserves_links(pool: PgPool) {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn kv_get_value_only_preserves_items_and_native_values(pool: PgPool) {
+    use wormation_db::internal_tables::{Access, Authority};
+    use wormation_engine::state::{KV_KIND, KvAction, KvRequest, KvType};
+    let pool = super::mapping::versioned_pool(pool).await;
+    let tenant = DEFAULT_TENANT_ID;
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for (key, kind, value) in [
+        ("text", KvType::Text, json!("00123")),
+        ("flag", KvType::Boolean, json!(false)),
+        ("count", KvType::Number, json!(0)),
+        ("empty", KvType::Null, Value::Null),
+        ("array", KvType::Array, json!([1, null, false])),
+        ("object", KvType::Object, json!({"value":3,"found":false})),
+        ("day", KvType::Date, json!("2028-02-29")),
+        (
+            "time",
+            KvType::Datetime,
+            json!("2028-02-29T10:00:00.123456"),
+        ),
+        ("expired", KvType::Text, json!("old")),
+    ] {
+        let request = KvRequest {
+            key: key.into(),
+            action: KvAction::Set {
+                value: value.clone(),
+                value_type: kind,
+                ttl: None,
+                preserve_expiry: false,
+                condition: Condition::Always,
+            },
+        };
+        wormation_db::kv::manage(&pool, tenant, request)
+            .await
+            .unwrap();
+        input.push(json!({"key":key,"kv":"keep","result":"stale"}));
+        let result = if key == "expired" { Value::Null } else { value };
+        expected.push(json!({"key":key,"kv":"keep","result":result}));
+    }
+    sqlx::query("UPDATE kv_entries SET expires_at=now() WHERE tenant_id=$1 AND key='expired'")
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
+    input.push(json!({"key":"missing"}));
+    expected.push(json!({"key":"missing","result":null}));
+    input.push(json!({"key":"flag"}));
+    expected.push(json!({"key":"flag","result":false}));
+    let mut definition = alert_flow(1);
+    definition.nodes[1] = node(
+        "suppress",
+        KV_KIND,
+        json!({
+            "operation":"get", "key":"{{ $json.key }}", "getOutput":"value", "resultField":"result"
+        }),
+    );
+    let flow = save(&pool, tenant, &definition).await;
+    let start = Start {
+        table_authority: Authority {
+            access: Access::KvRead,
+            actor: None,
+        },
+        ..Start::new("manual", RunMode::Manual)
+    };
+    queue::enqueue(&pool, tenant, flow, start, &Value::Array(input), None)
+        .await
+        .unwrap()
+        .unwrap();
+    let run = queue::claim_next(&pool, "kv-value").await.unwrap().unwrap();
+    assert_eq!(finish(&pool, run).await, expected);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn kv_get_default_waits_for_value_only_workers(pool: PgPool) {
+    use wormation_app::flows::{apply_for_workers, require_capabilities};
+    use wormation_db::workers;
+    use wormation_engine::state::{KV_KIND, KV_VALUE_ONLY_CAPABILITY};
+    let pool = super::mapping::versioned_pool(pool).await;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    registry.enable_versioned_writes();
+    let old = Uuid::new_v4();
+    for id in [old, Uuid::new_v4()] {
+        let mut capabilities = registry.capabilities();
+        if id == old {
+            capabilities.retain(|c| c != KV_VALUE_ONLY_CAPABILITY);
+        }
+        workers::heartbeat(&pool, id, "test", "1", None, "", None)
+            .await
+            .unwrap();
+        workers::report_capabilities(&pool, id, &capabilities)
+            .await
+            .unwrap();
+    }
+    let mut definition = alert_flow(1);
+    definition.nodes[1] = node("suppress", KV_KIND, json!({"key":"foo"}));
+    require_capabilities(&pool, &definition).await.unwrap();
+    definition.nodes[1].config["getOutput"] = json!("value");
+    assert!(require_capabilities(&pool, &definition).await.is_err());
+    workers::stop(&pool, old).await.unwrap();
+    require_capabilities(&pool, &definition).await.unwrap();
+    let patch = serde_json::from_value(json!([
+        {"op":"add_node","type":KV_KIND,"after":"suppress","config":{"key":"foo"}},
+        {"op":"add_node","type":KV_KIND,"config":{"key":"foo","getOutput":"full"}}
+    ]))
+    .unwrap();
+    apply_for_workers(&pool, &registry, &mut String::new(), &mut definition, patch)
+        .await
+        .unwrap();
+    assert_eq!(definition.nodes[2].config["getOutput"], "value");
+    assert_eq!(definition.nodes[3].config["getOutput"], "full");
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn kv_workers_share_typed_values_and_fence_access(pool: PgPool) {
+    let legacy = pool;
+    let pool = wormation_db::pool_options(5)
+        .connect_with(legacy.connect_options().as_ref().clone())
+        .await
+        .unwrap();
     use wormation_db::internal_tables::{Access, Authority};
     let tenant = DEFAULT_TENANT_ID;
     let mut definition = alert_flow(1);
@@ -209,15 +413,27 @@ async fn kv_workers_share_typed_values_and_fence_access(pool: PgPool) {
         json!([{"id":1,"price":false},{"id":2,"price":{"n":0}}]),
     )
     .await;
+    assert!(queue::claim_next(&legacy, "old-kv").await.is_err());
     let first = queue::claim_next(&pool, "kv-a").await.unwrap().unwrap();
     let saved = finish(&pool, first).await;
     assert_eq!(saved[0]["kv"]["key"], "product:1");
     definition.nodes[1].config = json!({"operation":"get","key":"product:{{ $json.id }}"});
     let reader = save(&pool, tenant, &definition).await;
-    enqueue_kv(
+    sqlx::query(
+        "UPDATE flow_versions SET internal_table_access=$3 WHERE tenant_id=$1 AND flow_id=$2",
+    )
+    .bind(tenant)
+    .bind(reader)
+    .bind(Access::KvRead.code())
+    .execute(&pool)
+    .await
+    .unwrap();
+    enqueue(
+        &pool,
+        tenant,
         reader,
-        Access::KvRead,
-        json!([{"id":2},{"id":1},{"id":3,"kv":{"found":true,"value":"stale"}}]),
+        RunMode::Trigger,
+        &json!([{"id":2},{"id":1},{"id":3,"kv":{"found":true,"value":"stale"}}]),
     )
     .await;
     let second = queue::claim_next(&pool, "kv-b").await.unwrap().unwrap();
@@ -307,7 +523,7 @@ async fn kv_workers_share_typed_values_and_fence_access(pool: PgPool) {
     queue::finish(&pool, token, RunStatus::Failed, None)
         .await
         .unwrap();
-    let product = || wormation_db::kv::get(&pool, tenant, true, "product:3");
+    let product = || wormation_db::kv::get(&pool, tenant, "product:3");
     assert!(product().await.unwrap().is_none());
 
     let id = enqueue_kv(create, Access::KvWrite, json!({"id":3})).await;
@@ -373,6 +589,182 @@ async fn kv_workers_share_typed_values_and_fence_access(pool: PgPool) {
     let run = queue::claim_next(&pool, "kv-a").await.unwrap().unwrap();
     assert_eq!(finish(&pool, run).await[0]["kv"]["deleted"], true);
     assert!(product().await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn manual_and_triggered_kv_writes_compete_for_one_revision(pool: PgPool) {
+    use wormation_db::internal_tables::{Access, Authority};
+    let pool = wormation_db::pool_options(6)
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    let access = Access::KvWrite;
+    let mut definition = alert_flow(1);
+    let mut config = json!({"operation":"set","condition":"absent","key":"race","valueType":"text","value":"{{ $json.writer }}"});
+    for _ in 0..2 {
+        definition.nodes[1] = node("suppress", "core.kvStore", config.clone());
+        let flow = save(&pool, tenant, &definition).await;
+        sqlx::query(
+            "UPDATE flow_versions SET internal_table_access=$3 WHERE tenant_id=$1 AND flow_id=$2",
+        )
+        .bind(tenant)
+        .bind(flow)
+        .bind(access.code())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let manual = Start {
+            table_authority: Authority {
+                access,
+                actor: None,
+            },
+            ..Start::new("manual", RunMode::Manual)
+        };
+        queue::enqueue(
+            &pool,
+            tenant,
+            flow,
+            manual,
+            &json!({"writer":"manual"}),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        enqueue(
+            &pool,
+            tenant,
+            flow,
+            RunMode::Trigger,
+            &json!({"writer":"trigger"}),
+        )
+        .await;
+        let a = queue::claim_next(&pool, "a").await.unwrap().unwrap();
+        let b = queue::claim_next(&pool, "b").await.unwrap().unwrap();
+        let claims = [a.claim(), b.claim()];
+        // Race two workers, each using the serial executor so both return their
+        // outcome to this caller for the usual queue::finish step.
+        let outcomes = tokio::join!(super::execute(&pool, a), super::execute(&pool, b));
+        let entry = wormation_db::kv::get(&pool, tenant, "race")
+            .await
+            .unwrap()
+            .unwrap();
+        let winner = match outcomes {
+            (Outcome::Succeeded, Outcome::Failed(e)) if e.contains("kv.conflict") => 0,
+            (Outcome::Failed(e), Outcome::Succeeded) if e.contains("kv.conflict") => 1,
+            other => panic!("unexpected write outcomes: {other:?}"),
+        };
+        assert_eq!(entry.value, ["manual", "trigger"][winner]);
+        queue::finish(&pool, claims[winner], RunStatus::Succeeded, None)
+            .await
+            .unwrap();
+        queue::finish(&pool, claims[1 - winner], RunStatus::Failed, None)
+            .await
+            .unwrap();
+        config["condition"] = json!("revision");
+        config["revision"] = json!(entry.metadata.revision);
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn triggered_child_reads_and_deletes_manual_kv_write(pool: PgPool) {
+    use wormation_db::internal_tables::{Access, Authority};
+    let pool = wormation_db::pool_options(5)
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    let mut definition = alert_flow(1);
+    let key = "orders.pageSize";
+    let manual = async |config: Value| {
+        let mut flow = alert_flow(1);
+        flow.nodes[1] = node("suppress", "core.kvStore", config);
+        let id = save(&pool, tenant, &flow).await;
+        let start = Start {
+            table_authority: Authority {
+                access: Access::KvWrite,
+                actor: None,
+            },
+            ..Start::new("manual", RunMode::Manual)
+        };
+        queue::enqueue(&pool, tenant, id, start, &json!({}), None)
+            .await
+            .unwrap()
+            .unwrap();
+        finish(
+            &pool,
+            queue::claim_next(&pool, "manual").await.unwrap().unwrap(),
+        )
+        .await
+    };
+    for (kind, input) in [
+        ("date", "2028-02-29"),
+        ("datetime", "2028-02-29T09:30:00.123456"),
+    ] {
+        manual(json!({"operation":"set","key":key,"valueType":kind,"value":input})).await;
+        let entry = wormation_db::kv::get(&pool, tenant, key)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.metadata.kind, kind);
+        assert_eq!(entry.value, input);
+    }
+    manual(json!({"operation":"set","key":key,"valueType":"null"})).await;
+    let read = json!({"operation":"get","key":key});
+    let stored_null = manual(read.clone()).await;
+    assert_eq!(stored_null[0]["kv"]["found"], true);
+    assert!(stored_null[0]["kv"]["value"].is_null());
+    manual(json!({"operation":"set","key":key,"valueType":"number","value":"75"})).await;
+
+    definition.nodes[0] = node("start", "trigger.subflow", json!({}));
+    definition.nodes[1] = node("suppress", "core.kvStore", read.clone());
+    definition.nodes.push(node("remove","core.kvStore",json!({
+        "operation":"delete","key":key,"condition":"revision","revision":"{{ $json.kv.revision }}","resultField":"removed"
+    })));
+    definition.edges.push(Edge::new("suppress", "remove"));
+    let child = save(&pool, tenant, &definition).await;
+    sqlx::query(
+        "UPDATE flow_versions SET internal_table_access=$3 WHERE tenant_id=$1 AND flow_id=$2",
+    )
+    .bind(tenant)
+    .bind(child)
+    .bind(Access::KvWrite.code())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let parent = super::save_subflow_test(&pool, &super::call_definition(child, true)).await;
+    enqueue(
+        &pool,
+        tenant,
+        parent,
+        RunMode::Trigger,
+        &json!([{"number":1}]),
+    )
+    .await;
+    let run = queue::claim_next(&pool, "parent").await.unwrap().unwrap();
+    assert_eq!(super::execute(&pool, run).await, Outcome::Suspended);
+    let run = queue::claim_next(&pool, "child").await.unwrap().unwrap();
+    assert_eq!(run.flow_id, child);
+    let claim = run.claim();
+    assert_eq!(super::execute(&pool, run).await, Outcome::Succeeded);
+    queue::finish(&pool, claim, RunStatus::Succeeded, None)
+        .await
+        .unwrap();
+    let run = queue::claim_next(&pool, "parent").await.unwrap().unwrap();
+    let claim = run.claim();
+    assert_eq!(super::execute(&pool, run).await, Outcome::Succeeded);
+    let output = queue::port_items(&pool, tenant, claim.id, "call", MAIN)
+        .await
+        .unwrap();
+    assert_eq!(output[0]["kv"]["value"], 75);
+    assert_eq!(output[0]["removed"]["deleted"], true);
+    queue::finish(&pool, claim, RunStatus::Succeeded, None)
+        .await
+        .unwrap();
+    assert_eq!(manual(read).await[0]["kv"]["found"], false);
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

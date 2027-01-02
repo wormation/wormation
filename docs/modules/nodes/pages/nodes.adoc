@@ -162,22 +162,44 @@ Each exact, case-sensitive key identifies one small JSON value.
 Use *Tables* to filter, sort or link records. Keep secrets in Credentials.
 Shared values can appear in execution history and outgoing requests.
 
-Choose *Test runs* for manual runs and expression previews, or *Live runs*
-for triggered flows. Called flows inherit the mode. Create `orders.pageSize`
+Manual runs, previews, triggered runs and called flows share one store per tenant.
+A test run can change or delete a value used by a live flow. For experiments
+use a different key such as `sandbox.orders.pageSize`. Prefixes grant no isolation.
+Create `orders.pageSize`
 as a Number with value `50`. Choose *Copy expression* and paste
 `{{ kv('orders.pageSize') ?? 25 }}` into a field. Missing, expired and null
 values use the fallback. `{{ kv('shipping').country }}` reads an object field.
 One node attempt reads up to 32 distinct literal keys once for all its items.
 Connect a writer to its reader to control the order.
 
+In *KV Store → Set*, enter the key `foo`, leave *Data type* at *Text* and
+type `bar` in *Value* without quotes. Text preserves `00123`. Choose *Number*
+for arithmetic, *Boolean* for true or false, and *Object* or *Array* for JSON.
+*Null* leaves the key present. *Date* stores `2028-02-29`; *Date and time*
+stores `2028-02-29T09:30:00` without an offset. Reading these strings in
+another time zone preserves the local day and time. Expiry is independent.
+
+Switch *Value* to *Expression* to compute each value, for example
+`{{ $now.toDateString() }}` for Date or `{{ $now.toDateTimeString() }}`
+for Date and time. The result must match the selected type. Older Set nodes
+use *Auto (JSON or expression)*, which also allows mixed types across items.
+
 For computed keys, choose *KV Store* in the node palette:
 
-* *Set* `product:{{ $json.id }}` to `{{ $json }}` with 3600 seconds to
+* *Set* `product:{{ $json.id }}` to the *Object* expression `{{ $json }}` with 3600 seconds to
   cache each product for an hour. Leaving expiry empty makes it permanent.
   Choose *Only if absent* to avoid replacing an existing entry.
-* *Get* the same key. By default,
-  `$json.kv.found` distinguishes a stored null from a miss, `$json.kv.value`
-  contains the value and `$json.kv.revision` identifies the observed write.
+* *Get* the same key. New nodes use *Output → Value only*. Read the stored
+  object directly at `$json.kv`. For example, with key `foo`, text `bar`
+  and *Result field* `myValue`, `{{ $json.myValue }}` returns `bar`.
+  Values keep their JSON types. Dates and local date-times stay strings.
+  Missing keys, expired keys and stored nulls all return `null`.
+* Choose *Output → Full result* to include `key`, `found`, `value`, `revision`
+  and `expiresAt`. With the default result field, `$json.kv.found` distinguishes
+  a stored null from a miss and `$json.kv.revision` identifies the observed
+  write. Older Get nodes keep this output. When writing workflow JSON, set
+  `getOutput` to `value` for Value only or `full` for Full result. Omitting
+  the field preserves Full result.
 * *Key Exists* checks the key without fetching its value. It sends the original
   item to `true` for a present key (including a stored null, false or zero)
   and `false` for a missing or expired key. It leaves every field intact,

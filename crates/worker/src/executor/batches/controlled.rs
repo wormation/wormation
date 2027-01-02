@@ -97,9 +97,7 @@ impl Execution<'_> {
         let mut current = None;
         let mut proceed = true;
         let keys = wormation_expr::kv_references(&node.kind, &node.config)?;
-        let Ok(kv) =
-            wormation_db::kv::snapshot(self.pool, self.tenant, self.info.manual, &keys).await
-        else {
+        let Ok(kv) = wormation_db::kv::snapshot(self.pool, self.tenant, &keys).await else {
             return Ok(fail("KV storage unavailable"));
         };
         let scope = Scope {

@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- **KV Store (breaking):** Manual runs, previews and triggered flows share
+  one store per tenant. A manual run can now change production data.
+  Upgrades from v0.85.0 automatically promote Test-only keys, keep Live on
+  collisions and archive the conflicting Test copies in `kv_upgrade_conflicts`.
+  Unfinished runs resume on shared KV. No KV approval or cleanup is required.
+  Stop the old fleet and back up the database before upgrading.
+  Upgrade clients to `SharedKvService` and remove `live` from MCP calls.
+  See [upgrade instructions](docs/modules/setup/pages/backup-restore.adoc#shared-kv).
+- **KV Store → Set:** Choose a data type and enter plain text without JSON
+  quotes. Date and Date and time are available in the node and KV page.
+  Existing Set actions keep their JSON and expression handling under Auto.
+- **KV Store → Get:** New nodes default to **Value only**, placing the stored
+  value directly in the result field. Choose **Full result** for the found
+  flag, key, revision and expiry. Existing Get nodes keep their full result.
+
 ## [0.85.0] - 2027-01-01
 
 ### Added

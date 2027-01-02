@@ -192,6 +192,9 @@ pub fn pool_options(max_connections: u32) -> PgPoolOptions {
                 sqlx::query("SET wormation.approval_version = '2'")
                     .execute(&mut *connection)
                     .await?;
+                sqlx::query("SET wormation.shared_kv = '1'")
+                    .execute(&mut *connection)
+                    .await?;
                 sqlx::query("SET wormation.plugin_protocol = '0.3.0'")
                     .execute(&mut *connection)
                     .await?;
@@ -244,12 +247,32 @@ pub async fn migrate(pool: &PgPool, mode: MigrationMode) -> Result<()> {
     let mut conn = pool.acquire().await?;
     conn.close_on_drop();
     conn.lock().await?;
-    let fresh: bool = sqlx::query_scalar(
-        "SELECT to_regclass('_sqlx_migrations') IS NULL AND to_regclass('tenants') IS NULL",
+    let (has_history, has_tenants): (bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('_sqlx_migrations') IS NOT NULL, to_regclass('tenants') IS NOT NULL",
     )
     .fetch_one(&mut *conn)
     .await?;
-    MIGRATOR.run_direct(None, &mut *conn, false).await?;
+    let fresh = !has_history && !has_tenants;
+    // Two unreleased KV migrations reached development databases. Include only
+    // recorded versions for SQLx checksum validation. Never run their review gate.
+    let preview = if has_history {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT version FROM _sqlx_migrations WHERE version IN (20270102120000,20270102120100)",
+        )
+        .fetch_all(&mut *conn)
+        .await?
+    } else {
+        Vec::new()
+    };
+    if preview.is_empty() {
+        MIGRATOR.run_direct(None, &mut *conn, false).await?;
+    } else {
+        let historical = sqlx::migrate!("./preview-migrations");
+        let applied = historical.iter().filter(|m| preview.contains(&m.version));
+        sqlx::migrate::Migrator::with_migrations(MIGRATOR.iter().chain(applied).cloned().collect())
+            .run_direct(None, &mut *conn, false)
+            .await?;
+    }
     if fresh {
         sqlx::query("INSERT INTO pending_admin_setup DEFAULT VALUES")
             .execute(&mut *conn)

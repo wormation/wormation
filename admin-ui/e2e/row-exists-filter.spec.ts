@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { type Flow, FlowService } from '../src/gen/wormation/v1/flow_pb'
-import { KvService } from '../src/gen/wormation/v1/kv_pb'
+import { SharedKvService } from '../src/gen/wormation/v1/kv_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 import { InternalColumnKind as Kind } from '../src/gen/wormation/v1/table_pb'
 import { tableFixture } from './tables'
@@ -40,7 +40,7 @@ test('Key Exists protects branch connections and filters missing keys in a loop'
   const auth = { headers: { Authorization: `Bearer ${token}` } }
   const flows = createClient(FlowService, transport)
   const runs = createClient(RunService, transport)
-  await createClient(KvService, transport).setKey({ key: 'seen:A', valueJson: 'null' }, auth)
+  await createClient(SharedKvService, transport).setKey({ key: 'seen:A', valueJson: 'null' }, auth)
   const kv = { type: 'core.kvStore', behaviorVersion: 1, x: 310 }
   const key = 'seen:{{ $json.id }}'
   const { flow } = await flows.saveFlow({ flow: {

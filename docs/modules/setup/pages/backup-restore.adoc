@@ -5,6 +5,58 @@ A PostgreSQL backup restores workflow definitions, published versions,
 credentials, trigger state, internal tables, and execution history together. A flow bundle is
 for moving flows between environments; it cannot recover an installation.
 
+[#shared-kv]
+== Upgrade from separate Test and Live KV stores
+
+Upgrading from v0.85.0 converts the xref:nodes:nodes.adoc#kv-store[KV Store]
+automatically at server startup or during `wormation-server migrate`.
+Existing KV data and unfinished runs require no SQL script or approval.
+Each tenant gets one value per key:
+
+* Expired entries are removed first. A remaining Live or Test entry becomes
+  shared, with its original value, revision and expiry.
+* If both entries are still valid, Live wins even when Test is newer. The
+  migration saves the Test copy in `kv_upgrade_conflicts`. Workflows never
+  read that table, even after Live expires.
+
+WARNING: Manual runs can now overwrite or delete values used by triggered
+flows. This includes unfinished manual runs. Queued and waiting work follows
+normal scheduling, and interrupted runs follow normal lease recovery. A
+scheduled flow can see a formerly Test-only `orders.pageSize` on its next read.
+
+. Optionally run `psql -X -f scripts/review-kv.sql` as the migration owner
+  against the old database. It lists keys, affected flow versions and possible
+  pending uses without printing values. Remove any Test-only keys you do not
+  want shared or copy them to separate names before upgrading.
+. Stop admission and finish any tenant backup or deletion operation before
+  stopping all old servers and workers. If an interrupted operation still
+  freezes a tenant with KV data, startup waits for its lease to expire
+  (up to an hour). Allow for that delay in startup timeouts.
+  Take a consistent installation backup. Upgrade the
+  server, workers and clients together before reopening admission. Prevent
+  old binaries from reconnecting and rotate their database credentials.
+. Reload browser tabs, use `SharedKvService` for gRPC and omit `live` from
+  KV tool calls. For rollback, restore the pre-upgrade backup and matching
+  binaries together.
+
+After upgrading, the same optional script lists archived keys. To recover
+one Test copy, an authorized database operator can inspect its JSON privately
+with `psql` and recreate it under a different name in *KV*. Set `tenant_id`
+and `key` to the required tenant UUID and key using `\set` first.
+
+[source,sql]
+----
+SELECT value, revision, updated_at, expires_at, writer
+FROM kv_upgrade_conflicts
+WHERE tenant_id = :'tenant_id'::uuid AND key = :'key';
+----
+
+The archive preserves the original deadline as metadata. Copies remain in
+tenant backups until removed. Delete recovery copies you no longer need
+according to your retention policy. Deleting a tenant deletes its copies.
+Restoring an older tenant file is a separate operation: review and confirm
+the proposed changes before restore.
+
 == Back up one tenant
 
 Upgrade every server and worker before configuring tenant recovery. Drain old

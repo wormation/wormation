@@ -61,11 +61,11 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
     assert!(!advertised.tools.iter().any(|t| t.name.contains("_kv_")));
     let kv_token = issue(&owner, "Key editor", [Scope::KvRead, Scope::KvWrite].into()).await;
     let keys = ().serve(transport(kv_token)).await.unwrap();
-    let args = json!({"key":"orders.pageSize","live":false});
+    let args = json!({"key":"orders.pageSize"});
     let set = || {
         tool(
             "set_kv_key",
-            json!({"key":"orders.pageSize","live":false,"value_json":"50"}),
+            json!({"key":"orders.pageSize","value_json":"50"}),
         )
     };
     assert!(
@@ -91,14 +91,14 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
     assert_eq!(entry["value"], 50);
     assert_eq!(entry["metadata"]["revision"], created["revision"]);
     assert_eq!(
-        wormation_app::kv::get(&pool, owner.tenant_id, false, "orders.pageSize")
+        wormation_app::kv::get(&pool, owner.tenant_id, "orders.pageSize")
             .await
             .unwrap()
             .value,
         50
     );
     let page = keys
-        .call_tool(tool("list_kv_keys", json!({"live":false})))
+        .call_tool(tool("list_kv_keys", json!({})))
         .await
         .unwrap()
         .structured_content
@@ -107,6 +107,41 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
     let mut delete = args;
     delete["revision"] = created["revision"].clone();
     keys.call_tool(tool("delete_kv_key", delete)).await.unwrap();
+    for live in [true, false] {
+        let response = keys
+            .call_tool(tool(
+                "set_kv_key",
+                json!({"key":"oldClient","live":live,"value_json":"42"}),
+            ))
+            .await;
+        assert!(response.is_err() || response.unwrap().is_error == Some(true));
+    }
+    assert!(
+        wormation_db::kv::get(&pool, owner.tenant_id, "oldClient")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for (kind, value) in [
+        ("date", "2028-02-29"),
+        ("datetime", "2028-02-29T22:15:30.123456"),
+    ] {
+        let key = format!("delivery.{kind}");
+        keys.call_tool(tool(
+            "set_kv_key",
+            json!({"key":key,"value_type":kind,"value_json":json!(value).to_string()}),
+        ))
+        .await
+        .unwrap();
+        let entry = keys
+            .call_tool(tool("get_kv_key", json!({"key":key})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(entry["metadata"]["kind"], kind);
+        assert_eq!(entry["value"], value);
+    }
     keys.cancel().await.unwrap();
     let row_list = advertised
         .tools

@@ -9,14 +9,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/composables/useConfirm'
 import type { KvMetadata } from '@/gen/wormation/v1/kv_pb'
-import { encodeTypedValue } from '@/lib/typedValue'
+import KvValueInput from '@/components/KvValueInput.vue'
+import { encodeKvValue, kvHint, kvType, kvTypes } from '@/lib/kvValue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const confirm = useConfirm()
 const tenant = computed(() => auth.switchingTenant || auth.tenantContextStale ? undefined : auth.user?.tenantId)
-const live = ref(false)
-const mode = computed(() => live.value ? 'Live runs' : 'Test runs')
 const prefix = ref('')
 const rows = ref<KvMetadata[]>([])
 const cursors = ref([''])
@@ -30,15 +29,15 @@ const reading = ref(false)
 const problem = ref('')
 const key = ref('')
 const original = ref<KvMetadata>()
-const kind = ref('Text')
+const kind = ref('text')
 const text = ref('')
 const expiry = ref('never')
 const ttl = ref('3600')
-const encoded = computed(() => encodeTypedValue(kind.value, text.value))
+const encoded = computed(() => encodeKvValue(kind.value, text.value))
 const bytes = computed(() => new TextEncoder().encode(encoded.value ?? text.value).length)
 const invalid = computed(() => {
   if (!/^[\w][\w.:/-]{0,254}$/.test(key.value)) return 'Use 1–255 letters, digits or underscores. After the first character you can also use . : / -'
-  if (encoded.value === undefined) return `Enter a valid ${kind.value.toLowerCase()} value.`
+  if (encoded.value === undefined) return kvHint(kind.value)
   if (bytes.value > 16384) return 'Value exceeds 16 KiB.'
   if (expiry.value === 'ttl' && (!/^\d+$/.test(ttl.value) || Number(ttl.value) < 1 || Number(ttl.value) > 31536000)) return 'Enter 1–31536000 whole seconds.'
   return ''
@@ -57,7 +56,7 @@ async function load(reset = false) {
   const { signal } = listing = new AbortController()
   loading.value = true
   try {
-    const result = await kvClient.listKeys({ live: live.value, prefix: prefix.value, after: cursors.value.at(-1) }, { signal })
+    const result = await kvClient.listKeys({ prefix: prefix.value, after: cursors.value.at(-1) }, { signal })
     if (signal.aborted) return
     rows.value = result.entries
     next.value = result.next
@@ -72,7 +71,7 @@ function resetEditor() {
   generation++
   reading.value = saving.value = dirty.value = open.value = false
   key.value = text.value = problem.value = ''
-  kind.value = 'Text'
+  kind.value = 'text'
   expiry.value = 'never'
   ttl.value = '3600'
   original.value = undefined
@@ -80,15 +79,13 @@ function resetEditor() {
 watch(tenant, () => {
   resetEditor()
   prefix.value = ''
-  live.value = false
   void load(true)
 }, { immediate: true })
-watch(live, resetEditor)
-watch([prefix, live], () => { void load(true) })
+watch(prefix, () => { void load(true) })
 onBeforeUnmount(() => { listing?.abort(); generation++ })
 
 async function discard() {
-  return !saving.value && (!dirty.value || await confirm({ title: 'Discard changes?', message: `Discard edits to ${key.value || 'this key'} in ${mode.value}?`, confirmLabel: 'Discard' }))
+  return !saving.value && (!dirty.value || await confirm({ title: 'Discard changes?', message: `Discard edits to ${key.value || 'this key'}?`, confirmLabel: 'Discard' }))
 }
 onBeforeRouteLeave(discard)
 async function close() {
@@ -104,12 +101,12 @@ async function edit(name = '') {
   reading.value = true
   key.value = name
   try {
-    const result = await kvClient.getKey({ key: name, live: live.value })
+    const result = await kvClient.getKey({ key: name })
     if (current !== generation) return
     if (!result.metadata) throw new Error('Key unavailable. Refresh the list.')
     const value: unknown = JSON.parse(result.valueJson)
     original.value = result.metadata
-    kind.value = typeof value === 'string' ? 'Text' : typeof value === 'boolean' ? 'Boolean' : typeof value === 'number' ? 'Number' : value === null ? 'Null' : Array.isArray(value) ? 'Array' : 'Object'
+    kind.value = kvType(result.metadata.kind)
     text.value = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
     expiry.value = result.metadata.expiresAt ? 'keep' : 'never'
   } catch (e) {
@@ -121,15 +118,15 @@ async function edit(name = '') {
 async function save(remove = false) {
   const valueJson = encoded.value
   if (!auth.editor || !tenant.value || saving.value || reading.value || (!remove && (invalid.value || valueJson === undefined))) return
-  const args = { key: key.value, live: live.value, revision: original.value?.revision ?? '' }
+  const args = { key: key.value, revision: original.value?.revision ?? '' }
   const current = generation
-  if (remove && (!args.revision || !await confirm({ title: 'Delete key?', message: `Delete ${args.key} from ${mode.value}?`, destructive: true, confirmLabel: 'Delete' }))) return
+  if (remove && (!args.revision || !await confirm({ title: 'Delete key?', message: `Delete ${args.key} for all flows in this tenant?`, destructive: true, confirmLabel: 'Delete' }))) return
   if (current !== generation) return
   saving.value = true
   problem.value = ''
   try {
     if (remove) await kvClient.deleteKey(args)
-    else await kvClient.setKey({ ...args, valueJson, preserveExpiry: expiry.value === 'keep', ttlSeconds: expiry.value === 'ttl' ? Number(ttl.value) : undefined })
+    else await kvClient.setKey({ ...args, valueType: kind.value, valueJson, preserveExpiry: expiry.value === 'keep', ttlSeconds: expiry.value === 'ttl' ? Number(ttl.value) : undefined })
     if (current !== generation) return
     resetEditor()
     toast.success(remove ? 'Key deleted' : 'Key saved')
@@ -144,7 +141,7 @@ async function save(remove = false) {
 async function copy(name: string) {
   try {
     await navigator.clipboard.writeText(`{{ kv('${name}') }}`)
-    toast.success('Expression copied. It reads the executing flow’s mode.')
+    toast.success('Expression copied.')
   } catch { toast.error('Clipboard access unavailable') }
 }
 </script>
@@ -157,7 +154,8 @@ async function copy(name: string) {
           Key-Value Store
         </h1>
         <p class="text-sm text-muted-foreground">
-          {{ auth.activeTenant?.name }} · Shared by {{ live ? 'triggered flows' : 'manual runs and previews' }}.
+          {{ auth.activeTenant?.name }} · Manual and triggered runs share these keys. A test run can change or delete a value used by a live flow.
+          Use a separate key such as <code>sandbox.orders.pageSize</code> for experiments.
           {{ auth.editor ? 'Keep secrets in Credentials.' : 'Read-only access.' }}
         </p>
       </div>
@@ -169,18 +167,6 @@ async function copy(name: string) {
       </Button>
     </header>
     <div class="flex flex-wrap items-center gap-2">
-      <div class="flex rounded-md border p-1">
-        <Button
-          v-for="option in [false, true]"
-          :key="String(option)"
-          :variant="live === option ? 'secondary' : 'ghost'"
-          size="sm"
-          :aria-pressed="live === option"
-          @click="live = option"
-        >
-          {{ option ? 'Live runs' : 'Test runs' }}
-        </Button>
-      </div>
       <Input
         v-model="prefix"
         type="search"
@@ -216,7 +202,7 @@ async function copy(name: string) {
       v-else-if="!rows.length"
       class="rounded-md border p-6 text-sm text-muted-foreground"
     >
-      {{ prefix ? 'No matching keys.' : `No keys for ${mode} yet.` }}
+      {{ prefix ? 'No matching keys.' : 'No keys yet.' }}
     </p>
     <div
       v-else
@@ -240,7 +226,7 @@ async function copy(name: string) {
                 {{ row.key }}
               </button>
             </td>
-            <td>{{ row.kind }}</td><td>{{ row.bytes }} B</td><td>{{ row.writer }}</td><td>{{ date(row.updatedAt) }}</td><td>{{ date(row.expiresAt) }}</td>
+            <td>{{ kvTypes.get(kvType(row.kind)) }}</td><td>{{ row.bytes }} B</td><td>{{ row.writer }}</td><td>{{ date(row.updatedAt) }}</td><td>{{ date(row.expiresAt) }}</td>
             <td>
               <Button
                 variant="ghost"
@@ -281,7 +267,7 @@ async function copy(name: string) {
       <DialogContent class="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{{ original || reading ? 'Key details' : 'New key' }}</DialogTitle>
-          <DialogDescription>{{ auth.activeTenant?.name }} · {{ mode }}. Changes affect subsequent reads immediately.</DialogDescription>
+          <DialogDescription>{{ auth.activeTenant?.name }} · Changes affect all subsequent reads immediately.</DialogDescription>
         </DialogHeader>
         <p
           v-if="problem"
@@ -315,20 +301,22 @@ async function copy(name: string) {
               maxlength="255"
             /></label>
             <label>Type
-              <select
-                v-model="kind"
-                @change="text = kind === 'Boolean' ? 'false' : ''"
-              >
+              <select v-model="kind">
                 <option
-                  v-for="item in ['Text','Number','Boolean','Null','Object','Array']"
+                  v-for="[item, label] in kvTypes"
                   :key="item"
-                >{{ item }}</option>
+                  :value="item"
+                >{{ label }}</option>
               </select>
             </label>
-            <label v-if="kind === 'Boolean'">Value<select v-model="text"><option>false</option><option>true</option></select></label>
-            <label v-else-if="kind !== 'Null'">Value<textarea
+            <p v-if="kind === 'null'">
+              Null keeps the key present with no value. Use Delete to remove it.
+            </p>
+            <label v-else>Value<KvValueInput
               v-model="text"
-              class="min-h-24 rounded-md border bg-background p-2 font-mono"
+              input-id="kv-value"
+              :type="kind"
+              :readonly="!auth.editor"
             /></label>
             <p class="text-xs text-muted-foreground">
               {{ bytes }} / 16384 bytes

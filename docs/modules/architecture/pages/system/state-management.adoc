@@ -43,9 +43,9 @@ the environment values available as `$vars` when it queues the run.
 if someone publishes a new version.
 
 |Shared workflow values
-|PostgreSQL stores xref:nodes:nodes.adoc#kv-store[KV Store] entries by tenant,
-mode and key. Each node attempt reads the literal keys in its expressions
-in a single query. Manual runs and previews use Test. Triggers use Live.
+|PostgreSQL stores xref:nodes:nodes.adoc#kv-store[KV Store] entries by tenant
+and key. Each node attempt reads the literal keys in its expressions
+in a single query. Manual runs, previews and triggers read the same values.
 |The worker commits a KV Store mutation and the node checkpoint together.
 A replacement worker skips a completed write. Later nodes can read the
 new value with `{{ kv('orders.pageSize') }}`.

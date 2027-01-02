@@ -256,7 +256,11 @@ async fn links_wait_for_the_entire_worker_fleet(pool: PgPool) {
     let capabilities = registry.capabilities();
     let previous: Vec<_> = capabilities
         .iter()
-        .filter(|name| !name.starts_with("core.link") && *name != "core.kvStore@1")
+        .filter(|name| {
+            !name.starts_with("core.link")
+                && *name != wormation_engine::state::SHARED_KV_CAPABILITY
+                && *name != wormation_engine::state::KV_VALUE_ONLY_CAPABILITY
+        })
         .cloned()
         .collect();
     workers::report_capabilities(&pool, current, &capabilities)

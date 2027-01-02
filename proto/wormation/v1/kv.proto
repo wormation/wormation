@@ -2,7 +2,8 @@ syntax = "proto3";
 
 package wormation.v1;
 
-service KvService {
+// A distinct service prevents older clients from writing to the shared store.
+service SharedKvService {
   rpc ListKeys(ListKeysRequest) returns (ListKeysResponse);
   rpc GetKey(GetKeyRequest) returns (GetKeyResponse);
   rpc SetKey(SetKeyRequest) returns (SetKeyResponse);
@@ -20,7 +21,8 @@ message KvMetadata {
 }
 
 message ListKeysRequest {
-  bool live = 1;
+  reserved 1;
+  reserved "live";
   string prefix = 2;
   string after = 3;
   uint32 limit = 4;
@@ -30,7 +32,8 @@ message ListKeysResponse {
   string next = 2;
 }
 message GetKeyRequest {
-  bool live = 1;
+  reserved 1;
+  reserved "live";
   string key = 2;
 }
 message GetKeyResponse {
@@ -38,7 +41,8 @@ message GetKeyResponse {
   string value_json = 2;
 }
 message SetKeyRequest {
-  bool live = 1;
+  reserved 1;
+  reserved "live";
   string key = 2;
   string value_json = 3;
   // Empty only on create.
@@ -46,12 +50,14 @@ message SetKeyRequest {
   // Omit both expiry fields to remove the deadline.
   optional uint32 ttl_seconds = 5;
   bool preserve_expiry = 6;
+  optional string value_type = 7;
 }
 message SetKeyResponse {
   string revision = 1;
 }
 message DeleteKeyRequest {
-  bool live = 1;
+  reserved 1;
+  reserved "live";
   string key = 2;
   string revision = 3;
 }

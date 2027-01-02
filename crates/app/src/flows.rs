@@ -51,10 +51,16 @@ fn gated_version(kind: &str) -> u32 {
     }
 }
 
+fn gated_capability(kind: &str) -> String {
+    if kind == wormation_engine::state::KV_KIND {
+        return wormation_engine::state::KV_VALUE_ONLY_CAPABILITY.into();
+    }
+    format!("{kind}@{}", gated_version(kind))
+}
+
 pub async fn supports_current(pool: &PgPool, kind: &str) -> Result<bool> {
     Ok(!gated_kinds().any(|k| k == kind)
-        || wormation_db::workers::supports(pool, &format!("{kind}@{}", gated_version(kind)))
-            .await?)
+        || wormation_db::workers::supports(pool, &gated_capability(kind)).await?)
 }
 
 /// Keep pinned versions discoverable during rolling worker upgrades.
@@ -62,9 +68,7 @@ pub async fn gate_catalog(
     pool: &PgPool,
     nodes: &mut [(wormation_nodes::NodeDescriptor, Option<u32>, bool)],
 ) -> Result<Vec<&'static str>> {
-    let capabilities: Vec<_> = gated_kinds()
-        .map(|kind| format!("{kind}@{}", gated_version(kind)))
-        .collect();
+    let capabilities: Vec<_> = gated_kinds().map(gated_capability).collect();
     let supported = wormation_db::workers::supported_capabilities(pool, &capabilities).await?;
     let gated: Vec<_> = gated_kinds()
         .zip(capabilities)
@@ -427,6 +431,19 @@ fn uses_kv(definition: &FlowDefinition) -> bool {
     })
 }
 
+pub(crate) fn kv_capability(definition: &FlowDefinition) -> &'static str {
+    use wormation_engine::state::{KV_KIND, KV_VALUE_ONLY_CAPABILITY, SHARED_KV_CAPABILITY};
+    if definition.nodes.iter().any(|node| {
+        node.kind == KV_KIND
+            && node.config["operation"].as_str().unwrap_or("get") == "get"
+            && node.config["getOutput"] == "value"
+    }) {
+        KV_VALUE_ONLY_CAPABILITY
+    } else {
+        SHARED_KV_CAPABILITY
+    }
+}
+
 pub async fn require_capabilities(pool: &PgPool, definition: &FlowDefinition) -> Result<()> {
     let mut pins: Vec<_> = definition
         .nodes
@@ -443,6 +460,7 @@ pub async fn require_capabilities(pool: &PgPool, definition: &FlowDefinition) ->
         })
         .collect();
     if uses_kv(definition) {
+        pins.push(kv_capability(definition).into());
         pins.push(format!("{}@1", wormation_engine::state::KV_KIND));
     }
     if pins.is_empty() {
@@ -769,7 +787,7 @@ fn apply_edits(
             Patch::AddNode {
                 kind,
                 id,
-                config,
+                mut config,
                 position,
                 after,
             } => {
@@ -818,6 +836,14 @@ fn apply_edits(
                     return Err(Error::Conflict(
                         "Upgrade all online workers before adding Link Out or Link In",
                     ));
+                }
+                // Match the editor's initial Get choice only when creating a node.
+                if kind == wormation_engine::state::KV_KIND
+                    && config["operation"].as_str().unwrap_or("get") == "get"
+                    && config.get("getOutput").is_none()
+                    && (config.is_object() || config.is_null())
+                {
+                    config["getOutput"] = json!("value");
                 }
                 definition.nodes.push(Node {
                     id,

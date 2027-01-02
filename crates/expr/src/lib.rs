@@ -444,10 +444,14 @@ pub fn kv_references(kind: &str, config: &Value) -> Result<BTreeSet<String>, Exp
         }
         "core.kvStore" => {
             visit(&config["key"], &mut refs, false)?;
-            if config["operation"] == "set" {
+            if config["operation"] == "set" && config["valueType"] != "null" {
                 let value = &config["value"];
                 // JSON entered in the code editor can contain escaped quotes.
                 if let Some(s) = value.as_str()
+                    && !matches!(
+                        config["valueType"].as_str(),
+                        Some("text" | "date" | "datetime")
+                    )
                     && s.contains("kv")
                     && let Ok(parsed) = serde_json::from_str::<Value>(s)
                 {

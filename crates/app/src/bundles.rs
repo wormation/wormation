@@ -682,7 +682,11 @@ pub(crate) async fn write_scoped(
         let flow = &import.workflow;
         let access = crate::internal_tables::require_author(&flow.definition, authority.access)?;
         if access.permits_kv(false)
-            && !wormation_db::workers::supports(&mut **tx, "core.kvStore@1").await?
+            && !wormation_db::workers::supports(
+                &mut **tx,
+                crate::flows::kv_capability(&flow.definition),
+            )
+            .await?
         {
             return Err(Error::Conflict(
                 "Upgrade all online workers before importing KV Store references",

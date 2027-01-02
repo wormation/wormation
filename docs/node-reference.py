@@ -130,6 +130,8 @@ Outputs:: {ports('outputs') if not node['dynamicOutputs'] else 'Configuration-de
         for field in fields:
             choices = ', '.join(literal(o['value']) for o in field.get('options', []) if isinstance(o, dict) and 'value' in o)
             default = literal(field['default']) if 'default' in field else '—'
+            if choices and 'initial' in field:
+                default = literal(field['initial']) + ' for new nodes; ' + default + ' if omitted'
             control = field['type'] + (' (required)' if field.get('required') else '')
             text += f"|{field.get('label', field['name'])} |`{field['name']}` |{control} |{default}" + ('; ' + choices if choices else '') + '\n'
         text += '|===\n'

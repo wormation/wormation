@@ -41,14 +41,14 @@ const SCOPES: [(Scope, &str); 15] = [
     (Scope::TablesRead, "Read tables, rows and saved views"),
     (Scope::TablesWrite, "Create, edit and delete rows"),
     (Scope::TablesManage, "Change table schemas"),
-    (Scope::KvRead, "Read Test and Live key-value entries"),
+    (Scope::KvRead, "Read shared key-value entries"),
     (
         Scope::EnvironmentVariablesWrite,
         "Add, edit and remove variables in registered, unprotected environments",
     ),
     (
         Scope::KvWrite,
-        "Change Test and Live key-value entries (requires kv:read)",
+        "Change shared key-value entries (requires kv:read)",
     ),
     (
         Scope::DashboardsRead,

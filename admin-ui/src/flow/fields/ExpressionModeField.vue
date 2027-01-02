@@ -15,6 +15,7 @@ const props = defineProps<{
   inputId: string; label: string; nodeId: string; runId?: string; placeholder?: string
   runtimeType?: RuntimeParameterType; readonly?: boolean; mapPath?: 'array' | 'object'; preferExpression?: boolean
   control?: AriaAttributes; multiline?: boolean
+  previewIssue?: (value: unknown) => string
 }>()
 const emit = defineEmits<{ 'map-path': [path: string] }>()
 const model = defineModel<unknown>()
@@ -180,6 +181,7 @@ function drop(event: DragEvent) {
         v-if="inExpression"
         ref="expand"
         :selection="selection"
+        :preview-issue="previewIssue"
         :value="source"
         :node-id="props.nodeId"
         :run-id="props.runId"

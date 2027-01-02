@@ -509,13 +509,13 @@ export default {
     {
       title: 'Share a setting or cache a lookup',
       steps: [
-        'Open KV and create a Test key called orders.pageSize. Use {{ kv(\'orders.pageSize\') ?? 25 }} to read it in a workflow field. Preview uses the current Test value, even with input from a past run.',
-        'For a key that changes per item, use KV Store → Get. Enter product:{{ $json.id }} or choose an existing key. Read $json.kv.found and $json.kv.value in the next step.',
+        'Open KV and create a key called orders.pageSize. Use {{ kv(\'orders.pageSize\') ?? 25 }} to read it in a workflow field. Preview uses the current shared value, even with input from a past run.',
+        'For a key that changes per item, use KV Store → Get. Enter product:{{ $json.id }} or choose an existing key. Value only puts the value in $json.kv. Choose Full result to read $json.kv.found, $json.kv.value and $json.kv.revision.',
         'Choose Key Exists to send the original item to true or false without changing any fields. A stored null counts as present. Missing and expired keys go to false.',
         'For a single output, choose Output → Filter. For example, use Key does not exist with product:{{ $json.id }} to pass only uncached products. Inside a loop, Key Exists starts in Filter mode.',
-        'To cache a product for one hour, use Set, enter {{ $json }} as the value and 3600 as the expiry. Get, Set and Delete replace the result field (kv by default) on the output item. Choose a different field to keep both results.',
+        'To cache a product for one hour, choose Set → Data type → Object, switch Value to Expression, enter {{ $json }} and set expiry to 3600 seconds. Get, Set and Delete replace the result field (kv by default) on the output item. Choose a different field to keep both results.',
         'To delete only the version you read, use Delete → Match revision with {{ $json.kv.revision }}.',
-        'Create the corresponding Live settings before activating a flow. Never store credentials here. Values can appear in run history and requests.',
+        'Test runs can change or delete values used by live flows. Use a separate key for experiments. Never store credentials here. Values can appear in run history and requests.',
       ],
     },
     {

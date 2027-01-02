@@ -771,7 +771,7 @@ impl Execution<'_> {
                     }
                     let keys = wormation_expr::kv_references(&node.kind, &node.config)
                         .map_err(|e| NodeError::Config(e.to_string()))?;
-                    let kv = wormation_db::kv::snapshot(self.pool, self.tenant, self.info.manual, &keys)
+                    let kv = wormation_db::kv::snapshot(self.pool, self.tenant, &keys)
                         .await.map_err(|_| NodeError::Execution("KV storage unavailable".into()))?;
                     let context = NodeContext {
                         node_outputs: Some(wormation_nodes::ExpressionInputs {

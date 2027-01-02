@@ -269,10 +269,14 @@ fn permitted(path: &str, principal: &Principal) -> bool {
             scoped(Scope::Admin) || scoped(Scope::EnvironmentVariablesWrite)
         }
         "/wormation.v1.FlowService/PurgeArchivedFlows" => scoped(Scope::FlowsPurge),
-        "/wormation.v1.KvService/ListKeys" | "/wormation.v1.KvService/GetKey" => {
-            scoped(Scope::KvRead)
-        }
-        "/wormation.v1.KvService/SetKey" | "/wormation.v1.KvService/DeleteKey" => {
+        "/wormation.v1.KvService/ListKeys"
+        | "/wormation.v1.KvService/GetKey"
+        | "/wormation.v1.SharedKvService/ListKeys"
+        | "/wormation.v1.SharedKvService/GetKey" => scoped(Scope::KvRead),
+        "/wormation.v1.KvService/SetKey"
+        | "/wormation.v1.KvService/DeleteKey"
+        | "/wormation.v1.SharedKvService/SetKey"
+        | "/wormation.v1.SharedKvService/DeleteKey" => {
             scoped(Scope::KvRead) && scoped(Scope::KvWrite)
         }
         "/wormation.v1.TableService/ListTables"
@@ -1095,7 +1099,7 @@ mod tests {
                     read
                 };
                 assert_eq!(
-                    permitted(&format!("/wormation.v1.KvService/{method}"), &caller),
+                    permitted(&format!("/wormation.v1.SharedKvService/{method}"), &caller),
                     expected
                 );
             }
@@ -1104,8 +1108,11 @@ mod tests {
             assert_eq!(access.permits_kv(true), write);
         }
         caller.role = Role::Viewer;
-        assert!(permitted("/wormation.v1.KvService/ListKeys", &caller));
-        assert!(!permitted("/wormation.v1.KvService/DeleteKey", &caller));
+        assert!(permitted("/wormation.v1.SharedKvService/ListKeys", &caller));
+        assert!(!permitted(
+            "/wormation.v1.SharedKvService/DeleteKey",
+            &caller
+        ));
     }
 
     #[test]

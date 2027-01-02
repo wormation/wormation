@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wormation/v1/kv.proto.
  */
 export const file_wormation_v1_kv: GenFile = /*@__PURE__*/
-  fileDesc("ChV3b3JtYXRpb24vdjEva3YucHJvdG8SDHdvcm1hdGlvbi52MSKAAQoKS3ZNZXRhZGF0YRILCgNrZXkYASABKAkSDAoEa2luZBgCIAEoCRINCgVieXRlcxgDIAEoDRIOCgZ3cml0ZXIYBCABKAkSEgoKdXBkYXRlZF9hdBgFIAEoCRISCgpleHBpcmVzX2F0GAYgASgJEhAKCHJldmlzaW9uGAcgASgJIk0KD0xpc3RLZXlzUmVxdWVzdBIMCgRsaXZlGAEgASgIEg4KBnByZWZpeBgCIAEoCRINCgVhZnRlchgDIAEoCRINCgVsaW1pdBgEIAEoDSJLChBMaXN0S2V5c1Jlc3BvbnNlEikKB2VudHJpZXMYASADKAsyGC53b3JtYXRpb24udjEuS3ZNZXRhZGF0YRIMCgRuZXh0GAIgASgJIioKDUdldEtleVJlcXVlc3QSDAoEbGl2ZRgBIAEoCBILCgNrZXkYAiABKAkiUAoOR2V0S2V5UmVzcG9uc2USKgoIbWV0YWRhdGEYASABKAsyGC53b3JtYXRpb24udjEuS3ZNZXRhZGF0YRISCgp2YWx1ZV9qc29uGAIgASgJIpMBCg1TZXRLZXlSZXF1ZXN0EgwKBGxpdmUYASABKAgSCwoDa2V5GAIgASgJEhIKCnZhbHVlX2pzb24YAyABKAkSEAoIcmV2aXNpb24YBCABKAkSGAoLdHRsX3NlY29uZHMYBSABKA1IAIgBARIXCg9wcmVzZXJ2ZV9leHBpcnkYBiABKAhCDgoMX3R0bF9zZWNvbmRzIiIKDlNldEtleVJlc3BvbnNlEhAKCHJldmlzaW9uGAEgASgJIj8KEERlbGV0ZUtleVJlcXVlc3QSDAoEbGl2ZRgBIAEoCBILCgNrZXkYAiABKAkSEAoIcmV2aXNpb24YAyABKAkiEwoRRGVsZXRlS2V5UmVzcG9uc2UyrgIKCUt2U2VydmljZRJJCghMaXN0S2V5cxIdLndvcm1hdGlvbi52MS5MaXN0S2V5c1JlcXVlc3QaHi53b3JtYXRpb24udjEuTGlzdEtleXNSZXNwb25zZRJDCgZHZXRLZXkSGy53b3JtYXRpb24udjEuR2V0S2V5UmVxdWVzdBocLndvcm1hdGlvbi52MS5HZXRLZXlSZXNwb25zZRJDCgZTZXRLZXkSGy53b3JtYXRpb24udjEuU2V0S2V5UmVxdWVzdBocLndvcm1hdGlvbi52MS5TZXRLZXlSZXNwb25zZRJMCglEZWxldGVLZXkSHi53b3JtYXRpb24udjEuRGVsZXRlS2V5UmVxdWVzdBofLndvcm1hdGlvbi52MS5EZWxldGVLZXlSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("ChV3b3JtYXRpb24vdjEva3YucHJvdG8SDHdvcm1hdGlvbi52MSKAAQoKS3ZNZXRhZGF0YRILCgNrZXkYASABKAkSDAoEa2luZBgCIAEoCRINCgVieXRlcxgDIAEoDRIOCgZ3cml0ZXIYBCABKAkSEgoKdXBkYXRlZF9hdBgFIAEoCRISCgpleHBpcmVzX2F0GAYgASgJEhAKCHJldmlzaW9uGAcgASgJIksKD0xpc3RLZXlzUmVxdWVzdBIOCgZwcmVmaXgYAiABKAkSDQoFYWZ0ZXIYAyABKAkSDQoFbGltaXQYBCABKA1KBAgBEAJSBGxpdmUiSwoQTGlzdEtleXNSZXNwb25zZRIpCgdlbnRyaWVzGAEgAygLMhgud29ybWF0aW9uLnYxLkt2TWV0YWRhdGESDAoEbmV4dBgCIAEoCSIoCg1HZXRLZXlSZXF1ZXN0EgsKA2tleRgCIAEoCUoECAEQAlIEbGl2ZSJQCg5HZXRLZXlSZXNwb25zZRIqCghtZXRhZGF0YRgBIAEoCzIYLndvcm1hdGlvbi52MS5Ldk1ldGFkYXRhEhIKCnZhbHVlX2pzb24YAiABKAkiuQEKDVNldEtleVJlcXVlc3QSCwoDa2V5GAIgASgJEhIKCnZhbHVlX2pzb24YAyABKAkSEAoIcmV2aXNpb24YBCABKAkSGAoLdHRsX3NlY29uZHMYBSABKA1IAIgBARIXCg9wcmVzZXJ2ZV9leHBpcnkYBiABKAgSFwoKdmFsdWVfdHlwZRgHIAEoCUgBiAEBQg4KDF90dGxfc2Vjb25kc0INCgtfdmFsdWVfdHlwZUoECAEQAlIEbGl2ZSIiCg5TZXRLZXlSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoCSI9ChBEZWxldGVLZXlSZXF1ZXN0EgsKA2tleRgCIAEoCRIQCghyZXZpc2lvbhgDIAEoCUoECAEQAlIEbGl2ZSITChFEZWxldGVLZXlSZXNwb25zZTK0AgoPU2hhcmVkS3ZTZXJ2aWNlEkkKCExpc3RLZXlzEh0ud29ybWF0aW9uLnYxLkxpc3RLZXlzUmVxdWVzdBoeLndvcm1hdGlvbi52MS5MaXN0S2V5c1Jlc3BvbnNlEkMKBkdldEtleRIbLndvcm1hdGlvbi52MS5HZXRLZXlSZXF1ZXN0Ghwud29ybWF0aW9uLnYxLkdldEtleVJlc3BvbnNlEkMKBlNldEtleRIbLndvcm1hdGlvbi52MS5TZXRLZXlSZXF1ZXN0Ghwud29ybWF0aW9uLnYxLlNldEtleVJlc3BvbnNlEkwKCURlbGV0ZUtleRIeLndvcm1hdGlvbi52MS5EZWxldGVLZXlSZXF1ZXN0Gh8ud29ybWF0aW9uLnYxLkRlbGV0ZUtleVJlc3BvbnNlYgZwcm90bzM");
 
 /**
  * @generated from message wormation.v1.KvMetadata
@@ -64,11 +64,6 @@ export const KvMetadataSchema: GenMessage<KvMetadata> = /*@__PURE__*/
  */
 export type ListKeysRequest = Message<"wormation.v1.ListKeysRequest"> & {
   /**
-   * @generated from field: bool live = 1;
-   */
-  live: boolean;
-
-  /**
    * @generated from field: string prefix = 2;
    */
   prefix: string;
@@ -118,11 +113,6 @@ export const ListKeysResponseSchema: GenMessage<ListKeysResponse> = /*@__PURE__*
  */
 export type GetKeyRequest = Message<"wormation.v1.GetKeyRequest"> & {
   /**
-   * @generated from field: bool live = 1;
-   */
-  live: boolean;
-
-  /**
    * @generated from field: string key = 2;
    */
   key: string;
@@ -162,11 +152,6 @@ export const GetKeyResponseSchema: GenMessage<GetKeyResponse> = /*@__PURE__*/
  */
 export type SetKeyRequest = Message<"wormation.v1.SetKeyRequest"> & {
   /**
-   * @generated from field: bool live = 1;
-   */
-  live: boolean;
-
-  /**
    * @generated from field: string key = 2;
    */
   key: string;
@@ -194,6 +179,11 @@ export type SetKeyRequest = Message<"wormation.v1.SetKeyRequest"> & {
    * @generated from field: bool preserve_expiry = 6;
    */
   preserveExpiry: boolean;
+
+  /**
+   * @generated from field: optional string value_type = 7;
+   */
+  valueType?: string | undefined;
 };
 
 /**
@@ -224,11 +214,6 @@ export const SetKeyResponseSchema: GenMessage<SetKeyResponse> = /*@__PURE__*/
  * @generated from message wormation.v1.DeleteKeyRequest
  */
 export type DeleteKeyRequest = Message<"wormation.v1.DeleteKeyRequest"> & {
-  /**
-   * @generated from field: bool live = 1;
-   */
-  live: boolean;
-
   /**
    * @generated from field: string key = 2;
    */
@@ -261,11 +246,13 @@ export const DeleteKeyResponseSchema: GenMessage<DeleteKeyResponse> = /*@__PURE_
   messageDesc(file_wormation_v1_kv, 8);
 
 /**
- * @generated from service wormation.v1.KvService
+ * A distinct service prevents older clients from writing to the shared store.
+ *
+ * @generated from service wormation.v1.SharedKvService
  */
-export const KvService: GenService<{
+export const SharedKvService: GenService<{
   /**
-   * @generated from rpc wormation.v1.KvService.ListKeys
+   * @generated from rpc wormation.v1.SharedKvService.ListKeys
    */
   listKeys: {
     methodKind: "unary";
@@ -273,7 +260,7 @@ export const KvService: GenService<{
     output: typeof ListKeysResponseSchema;
   },
   /**
-   * @generated from rpc wormation.v1.KvService.GetKey
+   * @generated from rpc wormation.v1.SharedKvService.GetKey
    */
   getKey: {
     methodKind: "unary";
@@ -281,7 +268,7 @@ export const KvService: GenService<{
     output: typeof GetKeyResponseSchema;
   },
   /**
-   * @generated from rpc wormation.v1.KvService.SetKey
+   * @generated from rpc wormation.v1.SharedKvService.SetKey
    */
   setKey: {
     methodKind: "unary";
@@ -289,7 +276,7 @@ export const KvService: GenService<{
     output: typeof SetKeyResponseSchema;
   },
   /**
-   * @generated from rpc wormation.v1.KvService.DeleteKey
+   * @generated from rpc wormation.v1.SharedKvService.DeleteKey
    */
   deleteKey: {
     methodKind: "unary";

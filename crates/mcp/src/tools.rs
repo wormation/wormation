@@ -298,7 +298,6 @@ use wormation_app::workflow_variables as state;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct KvPage {
-    live: bool,
     prefix: Option<String>,
     after: Option<String>,
     limit: Option<u32>,
@@ -306,14 +305,14 @@ struct KvPage {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct KvKey {
-    live: bool,
     key: String,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct KvWrite {
-    live: bool,
     key: String,
+    /// Optional: text, number, boolean, null, object, array, date or datetime.
+    value_type: Option<String>,
     value_json: String,
     revision: Option<String>,
     ttl_seconds: Option<u32>,
@@ -322,7 +321,6 @@ struct KvWrite {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct KvDelete {
-    live: bool,
     key: String,
     revision: String,
 }
@@ -2705,7 +2703,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List key metadata by literal prefix. Use next as after. Set live=false for Test.",
+        description = "List key metadata by literal prefix. Use next as after.",
         annotations(read_only_hint = true)
     )]
     async fn list_kv_keys(
@@ -2717,7 +2715,6 @@ impl Mcp {
         let (entries, next) = kv::list(
             &self.pool,
             tenant,
-            i.live,
             i.prefix.as_deref().unwrap_or_default(),
             i.after.as_deref().unwrap_or_default(),
             i.limit.unwrap_or_default(),
@@ -2727,7 +2724,7 @@ impl Mcp {
         output(json!({"entries":entries,"next":next}))
     }
     #[tool(
-        description = "Get a key’s JSON value, metadata and revision. Set live=false for Test.",
+        description = "Get a key’s JSON value, metadata and revision.",
         annotations(read_only_hint = true)
     )]
     async fn get_kv_key(
@@ -2736,7 +2733,7 @@ impl Mcp {
         Parameters(i): Parameters<KvKey>,
     ) -> Tool {
         output(json!(
-            kv::get(&self.pool, tenant(&parts, Scope::KvRead)?, i.live, &i.key)
+            kv::get(&self.pool, tenant(&parts, Scope::KvRead)?, &i.key)
                 .await
                 .map_err(app_error)?
         ))
@@ -2754,9 +2751,9 @@ impl Mcp {
         let revision = kv::set(
             &self.pool,
             tenant(&parts, Scope::KvWrite)?,
-            i.live,
             kv::Write {
                 key: i.key,
+                value_type: i.value_type,
                 value_json: i.value_json,
                 revision: i.revision.unwrap_or_default(),
                 ttl_seconds: i.ttl_seconds,
@@ -2780,7 +2777,6 @@ impl Mcp {
         kv::delete(
             &self.pool,
             tenant(&parts, Scope::KvWrite)?,
-            i.live,
             i.key,
             i.revision,
         )

@@ -2,6 +2,8 @@ use serde_json::Value;
 
 pub const VALUE_LIMIT: usize = 16 * 1024;
 pub const KV_KIND: &str = "core.kvStore";
+pub const SHARED_KV_CAPABILITY: &str = "feature:shared-kv";
+pub const KV_VALUE_ONLY_CAPABILITY: &str = "feature:kv-get-value";
 pub const KV_MAX_TTL: u32 = 365 * 86400;
 
 pub fn valid_key(key: &str) -> bool {
@@ -20,14 +22,63 @@ pub struct KvRequest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum KvAction {
-    Get,
+    Get {
+        value_only: bool,
+    },
     Set {
         value: Value,
+        value_type: KvType,
         condition: Condition,
         ttl: Option<u32>,
         preserve_expiry: bool,
     },
     Delete(Condition),
+}
+
+impl KvAction {
+    pub fn is_read(&self) -> bool {
+        matches!(self, Self::Get { .. })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KvType {
+    Auto,
+    Text,
+    Number,
+    Boolean,
+    Object,
+    Array,
+    Null,
+    Date,
+    Datetime,
+}
+
+impl KvType {
+    pub fn parse(name: &str) -> Result<Self, String> {
+        serde_json::from_value(Value::String(name.into()))
+            .map_err(|_| "valueType: choose a supported data type".into())
+    }
+
+    pub fn check(self, value: &Value) -> Result<(), String> {
+        let actual = match value {
+            Value::String(_) => Self::Text,
+            Value::Number(_) => Self::Number,
+            Value::Bool(_) => Self::Boolean,
+            Value::Null => Self::Null,
+            Value::Object(_) => Self::Object,
+            Value::Array(_) => Self::Array,
+        };
+        if self == Self::Auto
+            || self == actual
+            || (matches!(self, Self::Date | Self::Datetime) && actual == Self::Text)
+        {
+            Ok(())
+        } else {
+            Err(format!("value: expected {self:?}, received {actual:?}"))
+        }
+    }
 }
 pub const SAFE: i64 = 9_007_199_254_740_991;
 

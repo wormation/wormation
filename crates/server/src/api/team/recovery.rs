@@ -456,12 +456,18 @@ pub(super) async fn validate(
     let size:i64=sqlx::query_scalar("SELECT received FROM recovery_operations WHERE id=$1 AND actor_id=$2 AND session_digest=$3
         AND phase IN ('uploading','ready') AND purpose='restore' AND expires_at>clock_timestamp() FOR UPDATE")
         .bind(id).bind(c.actor).bind(c.session.as_slice()).fetch_optional(&mut *tx).await.map_err(database)?.ok_or_else(missing)?;
+    let now = sqlx::query_scalar("SELECT statement_timestamp()")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database)?;
     let checked = tokio::task::spawn_blocking(move || {
-        wormation_recovery::restore::inspect(&file, &secret, size as u64)
+        let mut review = wormation_recovery::restore::KvReview::new(now);
+        wormation_recovery::restore::inspect_with_review(&file, &secret, size as u64, &mut review)
+            .map(|archive| (archive, review.decisions()))
     })
     .await
     .map_err(|_| unavailable())?;
-    let (manifest, digest, original_name) = match checked {
+    let ((manifest, digest, original_name), legacy_kv_review) = match checked {
         Ok(value) => value,
         Err(e) => {
             sqlx::query("UPDATE recovery_operations SET phase='failed',failure_code='validation_failed' WHERE id=$1")
@@ -514,7 +520,7 @@ pub(super) async fn validate(
         );
         String::new()
     };
-    let preview = serde_json::json!({"slug":slug,"name":name,"confirmation":hex::encode(token_hash(&confirmation))});
+    let preview = serde_json::json!({"slug":slug,"name":name,"confirmation":hex::encode(token_hash(&confirmation)),"kv":legacy_kv_review});
     sqlx::query("UPDATE recovery_operations SET phase='ready',source_id=$2,digest=$3,preview=$4 WHERE id=$1")
         .bind(id).bind(manifest.source).bind(digest.as_slice()).bind(Json(preview)).execute(&mut *tx).await.map_err(database)?;
     team::audit(&mut *tx,c.tenant,Some(c.actor),"tenant.restore.validated",Some(id),
@@ -527,6 +533,7 @@ pub(super) async fn validate(
         owner,
         warnings,
         confirmation,
+        legacy_kv_review,
     })
 }
 
@@ -541,8 +548,8 @@ pub(super) async fn confirm(
         return Err(Status::failed_precondition("validate destination first"));
     }
     let mut tx = pool.begin().await.map_err(database)?;
-    let (existing,slug,name,digest,source):(Option<Uuid>,String,String,Vec<u8>,Uuid)=sqlx::query_as(
-        "SELECT destination_id,preview->>'slug',preview->>'name',digest,source_id FROM recovery_operations
+    let (existing,slug,name,digest,source,Json(review))=sqlx::query_as::<_,(Option<Uuid>,String,String,Vec<u8>,Uuid,Json<Vec<String>>)>(
+        "SELECT destination_id,preview->>'slug',preview->>'name',digest,source_id,coalesce(preview->'kv','[]'::jsonb) FROM recovery_operations
          WHERE id=$1 AND actor_id=$2 AND session_digest=$3 AND purpose='restore'
            AND preview->>'confirmation'=$4 AND (phase='completed' OR (phase='ready' AND expires_at>clock_timestamp())) FOR UPDATE")
         .bind(id).bind(c.actor).bind(c.session.as_slice()).bind(hex::encode(token_hash(&input.confirmation)))
@@ -552,13 +559,18 @@ pub(super) async fn confirm(
             tenant_id: target.to_string(),
         });
     }
+    if !review.is_empty() && !input.approve_legacy_kv {
+        return Err(Status::failed_precondition(
+            "Review and approve the KV Store changes first.",
+        ));
+    }
     let file = storage()?.join(format!("{id}.upload"));
     let secret = key()?;
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move||runtime.block_on(async move {
         let dest=wormation_recovery::restore::Destination{owner:c.actor,slug:&slug,name:&name,expected:&digest};
-        let target=wormation_recovery::restore::apply(&mut tx,&file,&secret,dest).await
-            .map_err(|_|Status::failed_precondition("restore failed; check the slug, references and recovery key"))?;
+        let target=wormation_recovery::restore::apply_reviewed(&mut tx,&file,&secret,dest,&review).await
+            .map_err(|_|Status::failed_precondition("Restore failed. Revalidate the KV review, slug, references and recovery key."))?;
         let updated=sqlx::query("UPDATE recovery_operations SET destination_id=$2,phase='completed'
             WHERE id=$1 AND expires_at>clock_timestamp() AND EXISTS(SELECT FROM sessions s JOIN users u ON u.id=s.user_id
                 WHERE s.token_hash=$3 AND s.user_id=$4 AND s.expires_at>clock_timestamp() AND u.super_admin)")

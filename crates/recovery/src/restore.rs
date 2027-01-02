@@ -1,4 +1,5 @@
 use crate::{Error, Manifest, Result, snapshot::TABLES, verify};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Postgres, Transaction, types::Json};
 use std::{
@@ -17,6 +18,85 @@ fn uuid(v: &Value) -> Result<Uuid> {
 }
 
 pub fn inspect(path: &Path, key: &[u8; 32], size: u64) -> Result<(Manifest, [u8; 32], String)> {
+    inspect_with_review(path, key, size, &mut KvReview::new(Utc::now()))
+}
+
+/// Keep names only. The authenticated archive digest pins the reviewed revisions.
+pub struct KvReview {
+    now: DateTime<Utc>,
+    test: HashSet<String>,
+    live: HashSet<String>,
+}
+
+impl KvReview {
+    pub fn new(now: DateTime<Utc>) -> Self {
+        Self {
+            now,
+            test: HashSet::new(),
+            live: HashSet::new(),
+        }
+    }
+
+    fn expired(&self, row: &Value) -> Result<bool> {
+        if row["expires_at"].is_null() {
+            return Ok(false);
+        }
+        let expiry: DateTime<Utc> =
+            serde_json::from_value(row["expires_at"].clone()).map_err(|_| Error::Invalid)?;
+        Ok(expiry <= self.now)
+    }
+
+    fn record(&mut self, row: &Value) -> Result<()> {
+        if self.expired(row)? {
+            return Ok(());
+        }
+        let name = row["key"].as_str().ok_or(Error::Invalid)?;
+        let names = match row.get("manual") {
+            None => return Ok(()),
+            Some(Value::Bool(true)) => &mut self.test,
+            Some(Value::Bool(false)) => &mut self.live,
+            _ => return Err(Error::Invalid),
+        };
+        if !names.insert(name.to_owned()) {
+            return Err(Error::Invalid);
+        }
+        if self.test.len() + self.live.len() > 10_000 {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+
+    pub fn decisions(&self) -> Vec<String> {
+        let mut rows: Vec<_> = self
+            .test
+            .iter()
+            .map(|name| {
+                if self.live.contains(name) {
+                    format!("{name}: keep Live, discard Test")
+                } else {
+                    format!("{name}: promote Test")
+                }
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
+    fn keep(&self, row: &Value) -> Result<bool> {
+        Ok(!(self.expired(row)?
+            || row["manual"] == true
+                && self
+                    .live
+                    .contains(row["key"].as_str().ok_or(Error::Invalid)?)))
+    }
+}
+
+pub fn inspect_with_review(
+    path: &Path,
+    key: &[u8; 32],
+    size: u64,
+    review: &mut KvReview,
+) -> Result<(Manifest, [u8; 32], String)> {
     let file = File::open(path)?;
     if file.metadata()?.len() != size {
         return Err(Error::Invalid);
@@ -54,6 +134,7 @@ pub fn inspect(path: &Path, key: &[u8; 32], size: u64) -> Result<(Manifest, [u8;
             expected_rows.insert(relation, row["row_count"].as_u64().ok_or(Error::Invalid)?);
         }
         match category {
+            "kv_entries" => review.record(&row)?,
             "credentials" => {
                 credentials.insert(uuid(&row["id"])?);
             }
@@ -200,8 +281,26 @@ pub async fn apply(
     key: &[u8; 32],
     dest: Destination<'_>,
 ) -> Result<Uuid> {
+    apply_reviewed(tx, path, key, dest, &[]).await
+}
+
+pub async fn apply_reviewed(
+    tx: &mut Transaction<'_, Postgres>,
+    path: &Path,
+    key: &[u8; 32],
+    dest: Destination<'_>,
+    approved: &[String],
+) -> Result<Uuid> {
+    let mut review = KvReview::new(
+        sqlx::query_scalar("SELECT statement_timestamp()")
+            .fetch_one(&mut **tx)
+            .await?,
+    );
     let mut ids = HashMap::new();
     let (manifest, digest) = verify(BufReader::new(File::open(path)?), key, |category, data| {
+        if category == "kv_entries" {
+            review.record(&serde_json::from_slice(data).map_err(|_| Error::Invalid)?)?;
+        }
         if matches!(category, "flows" | "runs") {
             let v: Value = serde_json::from_slice(data).map_err(|_| Error::Invalid)?;
             if ids.insert(uuid(&v["id"])?, Uuid::new_v4()).is_some() {
@@ -210,7 +309,7 @@ pub async fn apply(
         }
         Ok(())
     })?;
-    if digest != dest.expected {
+    if digest != dest.expected || review.decisions() != approved {
         return Err(Error::Invalid);
     }
     let target:Uuid=sqlx::query_scalar("INSERT INTO tenants(slug,name) SELECT $1,$2 FROM users WHERE id=$3 AND super_admin RETURNING id")
@@ -235,6 +334,9 @@ pub async fn apply(
     let task = tokio::task::spawn_blocking(move || {
         verify(BufReader::new(input), &key, |category, data| {
             let mut row: Value = serde_json::from_slice(data).map_err(|_| Error::Invalid)?;
+            if category == "kv_entries" && !review.keep(&row)? {
+                return Ok(());
+            }
             transform(category, &mut row, target, &ids)?;
             sender
                 .blocking_send((category.to_owned(), row))

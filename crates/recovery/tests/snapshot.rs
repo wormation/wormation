@@ -28,7 +28,22 @@ async fn fresh_db_restores_implicit_default_and_legacy_environments_as_protected
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO kv_entries(tenant_id,manual,key,value,bytes,writer,expires_at) VALUES
+        ($1,true,'both','1',1,'user',NULL), ($1,false,'both','2',1,'user',NULL),
+        ($1,true,'only','3',1,'user',NULL), ($1,false,'only','4',1,'user',now())",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
+    // This fixture captures an old schema using today's archive writer. The
+    // new category must emit no rows, as it did not exist in v0.85.0.
+    sqlx::query("CREATE VIEW kv_upgrade_conflicts AS SELECT tenant_id FROM kv_entries WHERE false")
+        .execute(&pool)
+        .await
+        .unwrap();
     let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
         .await
         .unwrap();
@@ -42,24 +57,53 @@ async fn fresh_db_restores_implicit_default_and_legacy_environments_as_protected
     .await
     .unwrap();
     let path = dir.path().join(format!("{op}.wormation-backup"));
-    wormation_db::MIGRATOR.run(&pool).await.unwrap();
-    let (_, digest, _) =
-        wormation_recovery::restore::inspect(&path, &[3; 32], path.metadata().unwrap().len())
-            .unwrap();
+    sqlx::query("DROP VIEW kv_upgrade_conflicts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    wormation_db::migrate(&pool, wormation_db::MigrationMode::Bootstrap)
+        .await
+        .unwrap();
+    let mut review = wormation_recovery::restore::KvReview::new(chrono::Utc::now());
+    let (_, digest, _) = wormation_recovery::restore::inspect_with_review(
+        &path,
+        &[3; 32],
+        path.metadata().unwrap().len(),
+        &mut review,
+    )
+    .unwrap();
+    assert_eq!(
+        review.decisions(),
+        ["both: keep Live, discard Test", "only: promote Test"]
+    );
     let mut tx = pool.begin().await.unwrap();
-    let restored = wormation_recovery::restore::apply(
+    let destination = || wormation_recovery::restore::Destination {
+        owner,
+        slug: "legacy",
+        name: "Legacy",
+        expected: &digest,
+    };
+    assert!(
+        wormation_recovery::restore::apply(&mut tx, &path, &[3; 32], destination())
+            .await
+            .is_err()
+    );
+    let restored = wormation_recovery::restore::apply_reviewed(
         &mut tx,
         &path,
         &[3; 32],
-        wormation_recovery::restore::Destination {
-            owner,
-            slug: "legacy",
-            name: "Legacy",
-            expected: &digest,
-        },
+        destination(),
+        &review.decisions(),
     )
     .await
     .unwrap();
+    let values: Vec<String> =
+        sqlx::query_scalar("SELECT value::text FROM kv_entries WHERE tenant_id=$1 ORDER BY key")
+            .bind(restored)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(values, ["2", "3"]);
     let policies: Vec<(String, bool)> =
         sqlx::query_as("SELECT name,protected FROM environments WHERE tenant_id=$1 ORDER BY name")
             .bind(restored)
@@ -485,6 +529,14 @@ async fn linked_table(
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: PgPool) {
+    sqlx::query(
+        "INSERT INTO kv_upgrade_conflicts(tenant_id,key,value,bytes,revision,updated_at,writer)
+                 VALUES ($1,'orders.pageSize','10',2,gen_random_uuid(),now(),'user')",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE environments SET protected=false WHERE tenant_id=$1 AND name='default'")
         .bind(TENANT)
         .execute(&pool)
@@ -492,9 +544,16 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     sqlx::query("INSERT INTO environments(tenant_id,name,protected) VALUES ($1,'qa',false),($1,'prod',true)")
         .bind(TENANT).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO kv_entries(tenant_id,manual,key,value,bytes,writer,expires_at)
-        SELECT $1,mode,'orders.pageSize','50',2,'user',now()+interval '1 day' FROM unnest(ARRAY[true,false]) mode")
-        .bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO kv_entries(tenant_id,temporal_kind,key,value,bytes,writer,expires_at)
+        VALUES ($1,'date','orders.day','\"2028-02-29\"',12,'user',now()+interval '1 day'),
+        ($1,'datetime','orders.time','\"2028-02-29T23:59:59.123456\"',28,'user',NULL),
+        ($1,NULL,'orders.pageSize','50',2,'user',now()+interval '1 day')",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let owner:Uuid=sqlx::query_scalar("INSERT INTO users(tenant_id,email,password_hash,super_admin) VALUES($1,'owner@example.test','unused',true) RETURNING id")
         .bind(TENANT).fetch_one(&pool).await.unwrap();
@@ -791,7 +850,8 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     );
     let restored_keys: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM kv_entries a JOIN kv_entries b
-        ON a.manual=b.manual AND a.key=b.key AND a.value=b.value AND a.expires_at=b.expires_at
+        ON a.temporal_kind IS NOT DISTINCT FROM b.temporal_kind AND a.revision=b.revision
+        AND a.key=b.key AND a.value=b.value AND a.expires_at IS NOT DISTINCT FROM b.expires_at
         WHERE a.tenant_id=$1 AND b.tenant_id=$2",
     )
     .bind(TENANT)
@@ -799,7 +859,18 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(restored_keys, 2);
+    assert_eq!(restored_keys, 3);
+    let conflicts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kv_upgrade_conflicts a JOIN kv_upgrade_conflicts b
+         ON to_jsonb(a)-'tenant_id'=to_jsonb(b)-'tenant_id'
+         WHERE a.tenant_id=$1 AND b.tenant_id=$2",
+    )
+    .bind(TENANT)
+    .bind(restored)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(conflicts, 1);
     for (tenant, expected) in [(restored, (0, 0)), (TENANT, (1, 1))] {
         let counts: (i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM notification_destinations WHERE tenant_id=$1),

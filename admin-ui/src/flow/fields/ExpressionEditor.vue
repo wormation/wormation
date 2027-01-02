@@ -230,9 +230,9 @@ watch(container, (parent) => {
             const controller = new AbortController()
             context.addEventListener('abort', () => controller.abort(), { onDocChange: true })
             try {
-              const { entries } = await kvClient.listKeys({ prefix, live: false, limit: 25 }, { signal: controller.signal })
+              const { entries } = await kvClient.listKeys({ prefix, limit: 25 }, { signal: controller.signal })
               if (context.aborted) return null
-              return { from: context.pos - prefix.length, options: entries.map(row => ({ label: row.key, detail: `Test · ${row.kind}`, type: 'variable' })) }
+              return { from: context.pos - prefix.length, options: entries.map(row => ({ label: row.key, detail: row.kind, type: 'variable' })) }
             } catch { return null }
           },
         ],

@@ -12,7 +12,7 @@ import { RunService } from '@/gen/wormation/v1/run_pb'
 import { SearchService } from '@/gen/wormation/v1/search_pb'
 import { SystemService } from '@/gen/wormation/v1/system_pb'
 import { TableService } from '@/gen/wormation/v1/table_pb'
-import { KvService } from '@/gen/wormation/v1/kv_pb'
+import { SharedKvService } from '@/gen/wormation/v1/kv_pb'
 import { TeamService } from '@/gen/wormation/v1/team_pb'
 import { VersionService } from '@/gen/wormation/v1/version_pb'
 import { WorkflowChatService } from '@/gen/wormation/v1/workflow_chat_pb'
@@ -64,7 +64,7 @@ export const runClient = createClient(RunService, transport)
 export const searchClient = createClient(SearchService, transport)
 export const systemClient = createClient(SystemService, transport)
 export const tableClient = createClient(TableService, transport)
-export const kvClient = createClient(KvService, transport)
+export const kvClient = createClient(SharedKvService, transport)
 export const teamClient = createClient(TeamService, transport)
 export const versionClient = createClient(VersionService, transport)
 export const workflowChatClient = createClient(WorkflowChatService, transport)

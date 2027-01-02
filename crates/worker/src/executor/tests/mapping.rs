@@ -6,11 +6,10 @@ pub(super) async fn versioned_pool(pool: PgPool) -> PgPool {
         .execute(&pool)
         .await
         .unwrap();
-    let options = pool
-        .connect_options()
-        .as_ref()
-        .clone()
-        .options([("wormation.behavior_epoch", "1")]);
+    let options = pool.connect_options().as_ref().clone().options([
+        ("wormation.behavior_epoch", "1"),
+        ("wormation.shared_kv", "1"),
+    ]);
     PgPool::connect_with(options).await.unwrap()
 }
 

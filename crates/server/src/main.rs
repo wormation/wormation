@@ -848,7 +848,7 @@ async fn serve_with_registry(
     // gRPC services, reachable from browsers through the gRPC-Web layer.
     // `require_auth` sits inside the gRPC-Web layer so it sees every call.
     let tables = api::TableServiceServer::new(api::TableApi(state.clone()));
-    let kv = api::KvServiceServer::new(api::KvApi(state.clone()));
+    let kv = api::SharedKvServiceServer::new(api::KvApi(state.clone()));
     let dashboards = api::DashboardServiceServer::new(api::DashboardApi(state.clone()));
     let imports = tables.clone().max_decoding_message_size(11 * 1024 * 1024);
     let grpc = tonic::service::Routes::new(health_service)
@@ -898,6 +898,17 @@ async fn serve_with_registry(
                 .max_decoding_message_size(25 * 1024 * 1024),
         )
         .into_axum_router()
+        // Old proto3 clients omit live=false. Retire the entire service, including
+        // those requests that are indistinguishable from a shared write.
+        .route(
+            "/wormation.v1.KvService/{method}",
+            any(async || {
+                tonic::Status::failed_precondition(
+                    "KV Store is now shared. Upgrade your client or reload the editor.",
+                )
+                .into_http::<axum::body::Body>()
+            }),
+        )
         // Keep the larger decoding budget exclusive to the two CSV methods.
         .route_service(
             "/wormation.v1.TableService/PreviewTableImport",

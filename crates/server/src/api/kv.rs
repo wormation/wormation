@@ -1,6 +1,6 @@
 use super::{
     app_err,
-    pb::{self, kv_service_server::KvService},
+    pb::{self, shared_kv_service_server::SharedKvService},
 };
 use crate::{AppState, auth};
 use tonic::{Request, Response, Status};
@@ -22,14 +22,14 @@ fn metadata(row: wormation_db::kv::Metadata) -> pb::KvMetadata {
 }
 
 #[tonic::async_trait]
-impl KvService for KvApi {
+impl SharedKvService for KvApi {
     async fn list_keys(
         &self,
         req: Request<pb::ListKeysRequest>,
     ) -> Result<Response<pb::ListKeysResponse>, Status> {
         let tenant = auth::require_scope(&req, Scope::KvRead)?.tenant_id;
         let i = req.into_inner();
-        let (rows, next) = kv::list(&self.0.pool, tenant, i.live, &i.prefix, &i.after, i.limit)
+        let (rows, next) = kv::list(&self.0.pool, tenant, &i.prefix, &i.after, i.limit)
             .await
             .map_err(app_err)?;
         Ok(Response::new(pb::ListKeysResponse {
@@ -43,7 +43,7 @@ impl KvService for KvApi {
     ) -> Result<Response<pb::GetKeyResponse>, Status> {
         let tenant = auth::require_scope(&req, Scope::KvRead)?.tenant_id;
         let i = req.into_inner();
-        let row = kv::get(&self.0.pool, tenant, i.live, &i.key)
+        let row = kv::get(&self.0.pool, tenant, &i.key)
             .await
             .map_err(app_err)?;
         Ok(Response::new(pb::GetKeyResponse {
@@ -61,9 +61,9 @@ impl KvService for KvApi {
         let revision = kv::set(
             &self.0.pool,
             tenant,
-            i.live,
             kv::Write {
                 key: i.key,
+                value_type: i.value_type,
                 value_json: i.value_json,
                 revision: i.revision,
                 ttl_seconds: i.ttl_seconds,
@@ -81,7 +81,7 @@ impl KvService for KvApi {
         let tenant = auth::require_scope(&req, Scope::KvRead)?.tenant_id;
         auth::require_scope(&req, Scope::KvWrite)?;
         let i = req.into_inner();
-        kv::delete(&self.0.pool, tenant, i.live, i.key, i.revision)
+        kv::delete(&self.0.pool, tenant, i.key, i.revision)
             .await
             .map_err(app_err)?;
         Ok(Response::new(pb::DeleteKeyResponse {}))

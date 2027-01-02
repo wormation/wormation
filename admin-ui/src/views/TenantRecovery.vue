@@ -14,6 +14,7 @@ const panel = ref<HTMLElement>()
 const catalog = shallowRef<ListTenantBackupsResponse>()
 const selected = shallowRef<InstallationTenant>()
 const preview = shallowRef<ValidateTenantBackupResponse>()
+const approveLegacyKv = ref(false)
 const busy = ref(false)
 const status = ref('')
 const error = ref('')
@@ -158,6 +159,7 @@ async function validate() {
   status.value = 'Verifying the archive and checking the destination…'
   const result = await teamClient.validateTenantBackup({ id: operation.value, name: name.value, slug: slug.value }, { ...options, timeoutMs: 900_000 })
   if (cancelled) return
+  approveLegacyKv.value = false
   preview.value = result
   name.value = result.name
   slug.value = result.slug
@@ -187,7 +189,7 @@ async function restore() {
   const review = preview.value
   if (!review?.confirmation || name.value !== review.name || slug.value !== review.slug) return
   status.value = 'Restoring into a new, inactive tenant…'
-  await teamClient.confirmTenantRestore({ id: operation.value, confirmation: review.confirmation }, { ...options, timeoutMs: 900_000 })
+  await teamClient.confirmTenantRestore({ id: operation.value, confirmation: review.confirmation, approveLegacyKv: approveLegacyKv.value }, { ...options, timeoutMs: 900_000 })
   preview.value = undefined
   operation.value = ''
   status.value = 'Restored. Execution is disabled until you complete the recovery review.'
@@ -428,6 +430,22 @@ onUnmounted(() => controller.abort())
           :disabled="busy"
         /></label>
       </div>
+      <div v-if="preview.legacyKvReview.length">
+        <p>Manual and triggered runs will share these keys.</p>
+        <ul class="max-h-48 overflow-auto break-all">
+          <li
+            v-for="decision in preview.legacyKvReview"
+            :key="decision"
+          >
+            {{ decision }}
+          </li>
+        </ul>
+        <label><input
+          v-model="approveLegacyKv"
+          type="checkbox"
+          :disabled="busy"
+        > I approve these KV Store changes.</label>
+      </div>
       <Button
         v-if="!preview.confirmation || name !== preview.name || slug !== preview.slug"
         :disabled="busy"
@@ -437,7 +455,7 @@ onUnmounted(() => controller.abort())
       </Button>
       <Button
         v-else
-        :disabled="busy"
+        :disabled="busy || (!!preview.legacyKvReview.length && !approveLegacyKv)"
         @click="run(restore)"
       >
         Restore as new tenant

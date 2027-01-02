@@ -596,6 +596,10 @@ impl Registry {
     /// Process-wide catalog only; tenant artifacts are resolved per run.
     pub fn capabilities(&self) -> Vec<String> {
         let mut keys = Vec::new();
+        if self.nodes.contains_key(wormation_engine::state::KV_KIND) {
+            keys.push(wormation_engine::state::SHARED_KV_CAPABILITY.into());
+            keys.push(wormation_engine::state::KV_VALUE_ONLY_CAPABILITY.into());
+        }
         for kind in self.nodes.keys() {
             if let Some(versions) = self.versions.get(kind) {
                 keys.extend(versions.keys().map(|version| format!("{kind}@{version}")));

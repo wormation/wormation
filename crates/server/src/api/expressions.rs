@@ -53,7 +53,7 @@ fn build_catalog() -> pb::ListExpressionFunctionsResponse {
                 name: "kv".into(),
                 signature: "kv(key)".into(),
                 group: "Data".into(),
-                description: "Read a literal key. Preview uses Test values. A missing or expired key returns null.".into(),
+                description: "Read a literal key. Preview reads the current shared value. A missing or expired key returns null.".into(),
                 result_type: "any".into(),
                 example: "kv('orders.pageSize') ?? 25".into(),
                 example_result: "25".into(),
@@ -328,7 +328,7 @@ pub async fn preview(
     if keys.iter().any(|k| !wormation_engine::state::valid_key(k)) {
         return Err(Status::invalid_argument("Invalid KV Store key"));
     }
-    let kv = wormation_db::kv::snapshot(pool, tenant, true, &keys)
+    let kv = wormation_db::kv::snapshot(pool, tenant, &keys)
         .await
         .map_err(|_| Status::unavailable("KV storage unavailable"))?;
     let mut scope = Scope::bare(&request.run_id, &run_input).item(&sample, items, index as usize);

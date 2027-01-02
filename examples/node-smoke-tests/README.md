@@ -2,6 +2,18 @@
 
 As a tenant admin or owner, import these flow bundles using **Admin settings → Environments → Flow bundles → Import bundle**.
 
+## KV Store
+
+Import [79 · KV Store round trip](79-kv-store.json) in a disposable tenant.
+Manual and triggered runs share keys. Run with no input. The original Auto
+write creates `smoke.79` only if absent. Get uses **Full result** so Delete
+can check `kv.revision` before removing the key. To try **Value only**, use
+`myValue` as the Get result field so the Set revision remains in `kv`.
+Check that `myValue` is the number `50`. An interrupted write expires
+after 60 seconds. Repeat with Data type **Text** and plain `bar`; Get should
+return the string `bar`. To check shared reads, stop after Set and preview
+`{{ kv('smoke.79') }}` in another flow before expiry.
+
 ## Approval v2
 
 Import [09 · Review a purchase request](fixtures/09-approval-v2.json) with versioned writes enabled.

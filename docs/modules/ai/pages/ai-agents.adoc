@@ -211,7 +211,7 @@ every request. Ask your client to request any missing scopes and reconnect.
 |Test a draft |`flows:read flows:write runs:read runs:execute` |*Run and debug* combines editing and run inspection with start, retry, cancel, continue and preview inspection. Runs can change external systems. Approving a pending agent tool call requires selecting `decide_agent_tool` separately.
 |Release a flow |`flows:read flows:write` plus `admin` for admin-only publishing |*Release flows* adds publication, activation and deactivation to inspection. Activating an unpublished flow can publish it.
 |Inspect tables |`tables:read` |*Inspect tables* reads schemas, folders, icons, saved views and row data.
-|Inspect the KV Store |`kv:read` |Select `list_kv_keys` for metadata and `get_kv_key` for values. Pass `live: false` for Test or `live: true` for Live.
+|Inspect the KV Store |`kv:read` |Select `list_kv_keys` for metadata and `get_kv_key` for values. All runs share the tenant's keys. Remove `live` from requests.
 |Administer the tenant through MCP |All scopes below |*Admin* selects every registered management tool. Only tenant admins and owners can approve it.
 |Find credentials |`credentials:read` |Select `list_credentials` for names, IDs and types. Include `flows:read` to read the credential resource.
 |===
@@ -577,8 +577,8 @@ to manual API tokens.
 |`tables:read` |Read internal tables, rows and saved views.
 |`tables:write` |Create, edit and delete rows. Use `preview_internal_table_import` and `import_internal_table_rows` to xref:development:internal-tables.adoc[validate and append CSV rows].
 |`tables:manage` |Change table schemas.
-|`kv:read` |Read shared keys and JSON values in either mode.
-|`kv:write` |Also requires `kv:read`. Choose `set_kv_key` to create a key with `value_json`. Pass the current revision to update it or call `delete_kv_key`. See xref:nodes:nodes.adoc#kv-store[KV Store].
+|`kv:read` |Read the tenant's shared keys and JSON values.
+|`kv:write` |Also requires `kv:read`. Choose `set_kv_key` to create a key with `value_json`. Supply `value_type` of `date` or `datetime` for a calendar day or local date and time encoded as a JSON string. Pass the current revision to update it or call `delete_kv_key`. See xref:nodes:nodes.adoc#kv-store[KV Store].
 |`flows:purge` |Preview and permanently purge archived flows, versions and execution history. See xref:development:versioning.adoc[Flow archive].
 |`admin` |Tenant admins and owners can change protected values with `set_environment_variable`, create environments with `create_environment` and change protection with `set_environment_protection`. Approve each OAuth tool separately. Also covers retained execution cleanup with run access and administration of MCP workflow endpoints.
 |===

@@ -10,7 +10,7 @@
       "nodes": [
         {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
         {"id":"write","type":"core.kvStore","behaviorVersion":1,"position":{"x":250,"y":0},"config":{"operation":"set","condition":"absent","key":"smoke.79","value":"50","ttlSeconds":"60"}},
-        {"id":"read","type":"core.kvStore","behaviorVersion":1,"position":{"x":500,"y":0},"config":{"operation":"get","key":"smoke.79"}},
+        {"id":"read","type":"core.kvStore","behaviorVersion":1,"position":{"x":500,"y":0},"config":{"operation":"get","key":"smoke.79","getOutput":"full"}},
         {"id":"remove","type":"core.kvStore","behaviorVersion":1,"position":{"x":750,"y":0},"config":{"operation":"delete","key":"smoke.79","condition":"revision","revision":"{{ $json.kv.revision }}"}}
       ],
       "edges":[{"from":"start","to":"write"},{"from":"write","to":"read"},{"from":"read","to":"remove"}]

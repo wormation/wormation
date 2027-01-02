@@ -141,10 +141,12 @@ message ValidateTenantBackupResponse {
   string owner = 4;
   repeated string warnings = 5;
   string confirmation = 6;
+  repeated string legacy_kv_review = 7;
 }
 message ConfirmTenantRestoreRequest {
   string id = 1;
   string confirmation = 2;
+  bool approve_legacy_kv = 3;
 }
 message ConfirmTenantRestoreResponse { string tenant_id = 1; }
 
