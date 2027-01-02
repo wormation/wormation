@@ -7,7 +7,7 @@ export const DATA_OBJECT_PATH = 'application/x-wormation-object-path'
 
 /** Dotted path of an array or object, if it can be written as one. */
 export type MappedPath = { arrayPath?: string; objectPath?: string }
-export type DataField = MappedPath & { path: string; label: string; depth: number; type: string; preview?: string; description?: string }
+export type DataField = MappedPath & { path: string; label: string; depth: number; type: string; preview?: string; description?: string; stringPath?: string }
 export type InsertMapping = (expression: string, path?: MappedPath) => boolean
 export type InputPage = {
   runId?: string
@@ -70,6 +70,7 @@ export function dataFields(items: unknown[], includePreviews = false, root = '$j
         if (nextDotPath && nextDotPath.trim() === nextDotPath) {
           if (type === 'array') field.arrayPath = nextDotPath
           else if (type === 'object') field.objectPath = nextDotPath
+          else if (type === 'string') field.stringPath = nextDotPath
         }
         fields.set(next, field)
       }

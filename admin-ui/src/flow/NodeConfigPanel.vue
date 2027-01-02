@@ -33,6 +33,7 @@ import MergeFields from './fields/MergeFields.vue'
 import PackageEntryField from './fields/PackageEntryField.vue'
 import ExpressionButton from './fields/ExpressionButton.vue'
 import ApprovalEditor from './fields/ApprovalEditor.vue'
+import ScreenTextRules from './fields/ScreenTextRules.vue'
 import QuestionsField from './fields/QuestionsField.vue'
 import ExpressionModeField from './fields/ExpressionModeField.vue'
 import GrpcDefinitionField from './fields/GrpcDefinitionField.vue'
@@ -69,7 +70,7 @@ const documentOpen = ref(false)
 
 import { lookupMode } from './cache'
 
-const props = defineProps<{ nodeId: string; nodeName?: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string; codeLine?: number; codeError?: string }>()
+const props = defineProps<{ nodeId: string; nodeName?: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; configError?: string; codeLine?: number; codeError?: string }>()
 const emit = defineEmits<{ 'update:config': [Config]; 'code-line-shown': []; 'flush-note': []; 'use-inline-loop': [] }>()
 const confirm = useConfirm()
 
@@ -102,6 +103,8 @@ const codeMode = computed(() => parameterExpression(props.config, 'mode') !== un
 const codeModes = [{ value: 'all', label: 'All items' }, { value: 'each', label: 'Each item' }]
 const all = computed(() => loopV2.value ? loopFields(fields(props.nodeType), props.config, source.value) : editorFields(props.nodeType))
 const plugin = computed(() => isPlugin(props.nodeType))
+const screening = computed(() => props.nodeType?.type === 'core.screenText'
+  && all.value.some(field => field.name === 'rules' && field.widget === 'screenTextRules'))
 const needsApproval = computed(() => needsPluginApproval(props.nodeType))
 const touched = ref(new Set<string>())
 watch([() => props.nodeId, () => props.nodeType?.type], () => touched.value.clear())
@@ -511,8 +514,16 @@ function applyExpanded() {
       :disabled="readonly"
       class="fields"
     >
+      <ScreenTextRules
+        v-if="screening"
+        :key="nodeId"
+        :model-value="config.rules"
+        :failure="configError"
+        :readonly="readonly"
+        @update:model-value="set('rules', $event)"
+      />
       <MappingEditor
-        v-if="!showJson && nodeType?.type === 'core.mapFields'"
+        v-else-if="!showJson && nodeType?.type === 'core.mapFields'"
         :key="nodeId"
         :node-id="nodeId"
         :readonly="readonly"
@@ -638,7 +649,7 @@ function applyExpanded() {
           :node-id="nodeId"
           :config="config"
           :zone-field="scheduleZone"
-          :failure="scheduleError"
+          :failure="configError"
           :readonly="readonly"
           @change="change"
         />
@@ -1411,6 +1422,7 @@ function applyExpanded() {
       </template>
     </NodeEditorDialog>
     <button
+      v-if="!screening"
       type="button"
       class="link"
       @click="showJson = !showJson"
@@ -1418,7 +1430,7 @@ function applyExpanded() {
       {{ showJson ? 'Back to form' : 'Edit as JSON' }}
     </button>
     <p
-      v-if="nodeType?.type !== 'core.note' && nodeType?.type !== 'core.code'"
+      v-if="!screening && nodeType?.type !== 'core.note' && nodeType?.type !== 'core.code'"
       class="hint"
     >
       Use Expression mode to enter values such as <code v-pre>{{ $json.field }}</code>, <code v-pre>{{ $run.input }}</code>

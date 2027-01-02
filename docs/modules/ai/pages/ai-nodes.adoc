@@ -114,8 +114,35 @@ intended for other tasks.
 
 == Check text before a model call
 
-Put *Screen Text* before a model node. In *Screening rules*, enter rules with
-unique IDs and dot paths to string fields. For example:
+Put *Screen Text* before a model node. Open *Parameters → Screening rules*.
+
+. Choose *Use example* to redact ticket numbers in `text`. The regular
+  expression `case-[0-9]+` matches `case-123`. Enter Rust patterns without
+  slash delimiters.
+. Choose *Add rule*. Type `text` in *Input field* or focus it and select a
+  string from *Input*. Use dot paths such as `messages.0.content` for nested
+  fields. Keys containing dots cannot be selected.
+. Choose *Block if matched* and enter `Internal only` as *Plain text*.
+  Matching is case-sensitive and finds the text anywhere in the field.
+  Punctuation such as `.` matches literally. Set *Rule ID* to `restricted`.
+. Add *Block if longer than* on `text` with *Maximum characters* set to
+  `2000` and *Rule ID* set to `length`.
+. Use synthetic input. *Load input* can run upstream nodes. *Test this node*
+  checks the rules without running the model. Compare *Output* to these examples:
+
+[cols="2,1,3",options="header"]
+|===
+|Input `text` |Output |Result
+|`Hello` |Pass |The item is unchanged.
+|`case-123 and case-456` |Redacted |`[REDACTED] and [REDACTED]`, rule `ticket`.
+|`Internal only case-123` |Blocked |Only the rule ID `restricted`.
+|2,001 ASCII letters |Blocked |Only the rule ID `length`. Exactly 2,000 pass this check.
+|===
+
+For *Advanced → JSON* or the `rules` parameter over MCP, use the equivalent
+array below. Existing JSON strings are also accepted. Plain text is stored
+as an escaped regular expression. Use a unique ID of 1–40 ASCII letters,
+digits, underscores or hyphens and a field path of up to 128 UTF-8 bytes.
 
 [source,json]
 ----
@@ -132,7 +159,8 @@ replaced by `[REDACTED]`. *Blocked* emits only the blocking `ruleIds`. Connect
 the first two ports to the model and map input from the screened item, for
 example `{{ $json.item.text }}`.
 
-The node accepts up to 16 rules, patterns of at most 512 bytes, 16 KiB per
+The node accepts 1–16 rules within 32 KiB, patterns of 1–512 bytes after
+escaping, character limits of 1–16,384, 16 KiB per
 examined field, and 256 redaction matches per item. Length rules count Unicode
 characters (scalar values); the hard size limit counts UTF-8 bytes. Missing or
 non-text fields and exceeded limits fail without forwarding the item. On error

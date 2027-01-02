@@ -230,11 +230,16 @@ impl Node for ScreenText {
                 "AI",
                 "Routes screened items by outcome and redacts matched text before a model call.",
                 "shield-check",
-                schema::form(vec![schema::with(
-                    schema::field("rules", "Screening rules (JSON)", "code"),
-                    "runtimeExpression",
-                    json!(false),
-                )]),
+                schema::form(vec![json!({
+                    "name": "rules", "label": "Screening rules", "type": "code",
+                    "widget": "screenTextRules", "runtimeExpression": false,
+                    "description": "Supply 1–16 rules as an array or JSON string. Use unique IDs and dot paths to string fields. Patterns are Rust regular expressions. All rules check the original text; blocking takes precedence. Blocked returns only ruleIds.",
+                    "examples": [
+                        {"id":"ticket", "field":"text", "action":"redact", "pattern":"case-[0-9]+"},
+                        {"id":"restricted", "field":"text", "action":"block", "pattern":"Internal only"},
+                        {"id":"length", "field":"text", "action":"maxLength", "maxChars":2000}
+                    ]
+                })]),
             )
         }
     }
@@ -289,6 +294,22 @@ fn rule_config(value: &Value) -> Result<Cow<'_, Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_patterns_and_length_limits_use_the_existing_matcher() {
+        let literal = r"a.b\c+[x](y){2}^$|?*";
+        let value = json!([
+            {"id":"literal","field":"text","action":"block","pattern":r"a\.b\\c\+\[x\]\(y\)\{2\}\^\$\|\?\*"},
+            {"id":"length","field":"text","action":"maxLength","maxChars":2000}
+        ]);
+        let compiled = rules(&value).unwrap();
+        let check = |text: String| screen(json!({"text":text}), &compiled).unwrap();
+        assert_eq!(check(format!("before {literal} after")).0, "blocked");
+        assert_eq!(check(literal.replace('.', "x")).0, "pass");
+        assert_eq!(check("é".repeat(2000)).0, "pass");
+        assert_eq!(check("é".repeat(2001)).1, json!({"ruleIds":["length"]}));
+        assert!(screen(json!({"text":"é".repeat(8193)}), &compiled).is_err());
+    }
 
     #[test]
     fn validates_rule_limits_and_rejects_empty_or_excessive_matches() {

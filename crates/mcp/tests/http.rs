@@ -2088,6 +2088,24 @@ async fn check_scoped_mcp_roundtrip(pool: PgPool) {
         "Welcome"
     );
     assert_eq!(edited["edges"][0]["to"], "greet");
+    let screen = discover("describe_node_type", json!({"type":"core.screenText"})).await;
+    let field = &screen["configSchema"]["fields"][0];
+    assert_eq!(field["widget"], "screenTextRules");
+    assert_eq!(field["runtimeExpression"], false);
+    let mut rules = field["examples"].clone();
+    rules[0]["pattern"] = json!(r"case-\d+");
+    for value in [rules.clone(), json!(rules.to_string())] {
+        let created = discover("create_flow", json!({
+            "name":"Screen tickets",
+            "operations":[
+                {"op":"add_node","type":"core.screenText","id":"screen","config":{"rules":value}},
+                {"op":"connect","from":"start","to":"screen","from_port":"main","to_port":"main"}
+            ]
+        })).await;
+        let saved = discover("get_flow", json!({"id":created["id"]})).await;
+        assert_eq!(saved["nodes"][1]["config"]["rules"], value);
+        assert_eq!(saved["edges"][0]["to"], "screen");
+    }
     let mut node_types = Vec::new();
     let mut offset = json!(0);
     while !offset.is_null() {

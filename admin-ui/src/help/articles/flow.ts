@@ -53,6 +53,16 @@ export default {
       ],
     },
     {
+      title: 'Screen text before sending it to a model',
+      steps: [
+        'Open Screen Text → Parameters. Choose Use example to hide ticket numbers like case-123 in the text field. For a different field, type a path such as messages.0.content or focus Input field and select a string in Input. Each item must have text at that path.',
+        'Choose Add rule. Set Input field to text and Action to Block if matched. Leave Match type on Plain text and enter Internal only. Plain text matches anywhere with the same capitalization. Give this rule the ID restricted.',
+        'Add a third rule on text. Choose Block if longer than and enter 2000. Exactly 2,000 characters pass this length check. The separate 16 KiB field limit counts bytes.',
+        'Use sample input without sensitive data. Load input can run earlier steps. Choose Test this node and inspect Output. Hello goes to Pass. Redacted turns case-123 and case-456 into [REDACTED] and [REDACTED]. Internal only case-123 goes to Blocked with just the restricted rule ID. Blocking takes precedence because all rules check the original text.',
+        'Connect Pass and Redacted to your model and map {{ $json.item.text }}. Only the fields you chose are screened. Earlier steps and run history may still hold the original. These checks cannot reliably detect every prompt injection.',
+      ],
+    },
+    {
       title: 'Test with pinned data',
       steps: [
         'In Output choose Pin output. It keeps the items of every output port, even on a filtered page. The button then reads Pinned. Choose it again to unpin the node. More pin actions (…) can pin just one port. The other ports then return no items. In Input use Pin source output to capture the named upstream port.',

@@ -17,7 +17,7 @@ Local pattern and length rules on selected fields; separate `pass`, `redacted`, 
 [cols="2,2,2,3",options="header"]
 |===
 |Field |Key |Control |Editor default or choices
-|Screening rules (JSON) |`rules` |code |—
+|Screening rules |`rules` |Rule editor or JSON |—; Redact matches, Block if matched, Block if longer than
 |===
 
 == Example configuration

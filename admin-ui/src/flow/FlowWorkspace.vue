@@ -1381,14 +1381,14 @@ const canvasResults = computed(() => {
   return [...actions, ...matches].filter(({ label }) => label.toLowerCase().includes(query)).slice(0, 40)
 })
 
-const scheduleFailure = ref<{ id: string; config: string; message: string }>()
+const configFailure = ref<{ id: string; config: string; message: string }>()
 function save() {
   flushNote()
   if (!archivingFlow.value) return sync.save()
 }
 
 function validateDraft(automatic: boolean) {
-  scheduleFailure.value = undefined
+  configFailure.value = undefined
   const missingTarget = nodes.value.find(({ data }) => data?.type === executeKind
     && !data.disabled && data.config.mode === 'batches' && !data.config.flowId)
   if (missingTarget) {
@@ -1410,13 +1410,19 @@ function validateDraft(automatic: boolean) {
   }
 }
 
-function saveFailure(err: unknown) {
+function showConfigFailure(err: unknown) {
   const message = errorMessage(err)
-  const invalid = nodes.value.find(n => n.data?.type === 'trigger.cron' && message.includes(`trigger \`${n.id}\`:`))
-  if (invalid) {
-    scheduleFailure.value = { id: invalid.id, config: JSON.stringify(invalid.data?.config), message }
-    showDetails(invalid.id)
-  }
+  const invalid = nodes.value.find(n =>
+    (n.data?.type === 'trigger.cron' && message.includes(`trigger \`${n.id}\`:`))
+    || (n.data?.type === 'core.screenText' && message.includes(`node \`${n.id}\`:`)))
+  if (!invalid) return false
+  configFailure.value = { id: invalid.id, config: JSON.stringify(invalid.data?.config), message }
+  showDetails(invalid.id)
+  return true
+}
+
+function saveFailure(err: unknown) {
+  showConfigFailure(err)
   notifyError('Could not save the flow', {
     error: err, validationHint: 'Check the flow settings and the node configuration mentioned above.',
   })
@@ -3217,6 +3223,7 @@ async function testMemberNode(nodeId: string) {
     })
     followNodeRun(runId, definition, nodeId, 'test')
   } catch (err) {
+    showConfigFailure(err)
     notifyError('Could not test this node', { error: err })
   } finally {
     starting.value = false
@@ -3304,7 +3311,7 @@ async function execute(
     void run.watch(runId)
   } catch (err) {
     const refused = historical ?? (source && targetNodeId ? { runId: source.id, nodeId: targetNodeId } : undefined)
-    if (refused && [Code.FailedPrecondition, Code.InvalidArgument, Code.NotFound].includes(ConnectError.from(err).code)) {
+    if (!showConfigFailure(err) && refused && [Code.FailedPrecondition, Code.InvalidArgument, Code.NotFound].includes(ConnectError.from(err).code)) {
       refusals.set(`${refused.runId}:${refused.nodeId}`, sentence(errorMessage(err)))
       if (replay && debugSession.value?.mode === 'pinned' && replay.nodeId === debugSession.value.trigger.id) return 'refused'
     }
@@ -4737,7 +4744,7 @@ async function copyLocal() {
       :cache-body="isCacheBody(selected.id)"
       :lookup-body="isLookupFrame(selected.parentId ?? '')"
       :warning="warningFor(selected.id)"
-      :schedule-error="scheduleFailure?.id === selected.id && scheduleFailure.config === JSON.stringify(selected.data.config) ? scheduleFailure.message : undefined"
+      :config-error="configFailure?.id === selected.id && configFailure.config === JSON.stringify(selected.data.config) ? configFailure.message : undefined"
       :node-type="store.resolve(selected.data)"
       :compiling="store.isPluginCompiling(selected.data.type)"
       :latest-version="store.typeMap.get(selected.data.type)?.behaviorVersion"

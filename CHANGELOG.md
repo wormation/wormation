@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Screen Text:** Pick an input field, redact or block matching text, or set a
+  character limit in Node details. Start from a ticket-number example, use
+  plain text or regular expressions and edit existing rules in Advanced → JSON.
 - **Flow editor:** Document any step in the Description tab. Keep the text
   hidden on the canvas, preview it on hover or focus, show an info icon or
   attach a sticky note. MCP clients can use `set_node_description` in `patch_flow`.

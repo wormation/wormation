@@ -134,6 +134,9 @@ Outputs:: {ports('outputs') if not node['dynamicOutputs'] else 'Configuration-de
             if choices and 'initial' in field:
                 default = literal(field['initial']) + ' for new nodes; ' + default + ' if omitted'
             control = field['type'] + (' (required)' if field.get('required') else '')
+            if field.get('widget') == 'screenTextRules':
+                control = 'Rule editor or JSON'
+                choices = 'Redact matches, Block if matched, Block if longer than'
             text += f"|{field.get('label', field['name'])} |`{field['name']}` |{control} |{default}" + ('; ' + choices if choices else '') + '\n'
         text += '|===\n'
     else:

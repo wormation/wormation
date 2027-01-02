@@ -56,6 +56,7 @@ export type Field = {
   placeholder?: string
   purpose?: 'decision'
   widget?: 'timezone' | 'checkbox' | 'columnFilters' | 'columnMapping' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'mcpTool' | 'grpcDefinition' | 'grpcMethod' | 'extractResult' | 'decisionRoute' | 'decisionUncertain' | 'decisionMinimum' | 'decisionField'
+    | 'screenTextRules'
   matchOperation?: string
   hideIf?: Record<string, string[]>
   optionGroup?: string

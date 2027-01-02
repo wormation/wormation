@@ -40,7 +40,7 @@ const DescriptionPanel = defineAsyncComponent(() => import('./DescriptionPanel.v
 const props = defineProps<{
   nodeId: string
   warning?: string
-  scheduleError?: string
+  configError?: string
   nodeType?: NodeType
   compiling?: boolean
   latestVersion?: number
@@ -157,20 +157,24 @@ const errorDetails = computed(() => [
   { label: 'Node', value: props.name?.trim() || props.nodeType?.displayName || props.nodeId },
 ].filter(({ value }) => value))
 
-// Offer the error line only while the script is the one that was tested here.
-type TestedCode = { config: string; runId?: string }
-const testedCode = shallowRef<TestedCode>()
+// Only attach diagnostics to the script or rules that were actually tested.
+const tested = shallowRef<{ config: string; runId?: string }>()
 const codeLine = ref<number>()
-const codeConfig = computed(() => JSON.stringify([props.config.mode, props.config.source]))
+const testConfig = computed(() => {
+  if (props.nodeType?.type === 'core.code') return JSON.stringify([props.config.mode, props.config.source])
+  if (props.nodeType?.type === 'core.screenText') return JSON.stringify(props.config.rules)
+  return undefined
+})
 function test() {
-  testedCode.value = props.nodeType?.type === 'core.code' ? { config: codeConfig.value } : undefined
+  tested.value = testConfig.value ? { config: testConfig.value } : undefined
   emit('run', 'test')
 }
 watch(() => props.runId, (runId) => {
-  if (testedCode.value) testedCode.value = testedCode.value.runId ? undefined : { ...testedCode.value, runId }
+  if (tested.value) tested.value = tested.value.runId ? undefined : { ...tested.value, runId }
 })
-const codeError = computed(() => testedCode.value?.runId && testedCode.value.runId === resultRunId.value
-  && testedCode.value.config === codeConfig.value && !props.readonly ? nodeError.value : '')
+const testError = computed(() => tested.value?.runId && tested.value.runId === resultRunId.value
+  && tested.value.config === testConfig.value && !props.readonly ? nodeError.value : '')
+const codeError = computed(() => props.nodeType?.type === 'core.code' ? testError.value : '')
 const errorLine = computed(() => codeErrorLine(codeError.value))
 async function goToErrorLine() {
   const line = errorLine.value
@@ -938,7 +942,7 @@ const usage = computed(() => {
           </p>
           <NodeConfigPanel
             ref="parameters"
-            :schedule-error="scheduleError"
+            :config-error="configError || (nodeType?.type === 'core.screenText' ? testError : undefined)"
             :input-count="inputCount"
             :node-id="nodeId"
             :node-name="name"
