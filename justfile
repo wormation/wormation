@@ -69,7 +69,9 @@ dev: target-check
 
     just dev-deps
     trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
-    build server -p wormation-server --features plugin-dev-links
+    # Build both at once: separate builds resolve different features and compile
+    # most workspace crates twice.
+    build "server and worker" -p wormation-server -p wormation-worker --features wormation-server/plugin-dev-links
     status server "starting"
     cargo run -p wormation-server --features plugin-dev-links &
     server_pid=$!
@@ -89,18 +91,11 @@ dev: target-check
 
     status server "ready at http://$listen"
 
-    # Vite compiles on demand, so the UI is usable while the worker builds.
     status admin-ui "starting (no build step)"
     pnpm -C admin-ui dev &
-    if build worker -p wormation-worker; then
-      # Another `just dev` may have stopped this stack during the build.
-      if ! kill -0 "$server_pid" 2>/dev/null; then
-        status server "stopped while the worker was building" >&2
-        exit 1
-      fi
-      status worker "starting"
-      cargo run -p wormation-worker &
-    fi
+    status worker "starting"
+    # `cargo run -p wormation-worker` would rebuild it without the server's features.
+    "${CARGO_TARGET_DIR:-target}/debug/wormation-worker" &
     wait
 
 # Show and optionally stop the local processes listening on a TCP port
