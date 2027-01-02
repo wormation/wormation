@@ -251,18 +251,20 @@ test('dragging a nested object into Split Out gives one item per entry', async (
   const object = input.getByTitle('Insert, drag or copy $json.data.models', { exact: true })
   const array = input.getByTitle('Insert, drag or copy $json.data.list', { exact: true })
   const path = page.getByLabel('Field', { exact: true })
+  // Give Chromium multiple dragover events over the field before releasing.
+  const drag = { steps: 12 }
 
   await expect(page.getByLabel('Key field', { exact: true })).toBeHidden()
-  await object.dragTo(path)
+  await object.dragTo(path, drag)
   await expect(page.getByText('Choose an array from Input')).toBeVisible()
   await expect(path).toHaveValue('')
   await page.getByLabel('Split', { exact: true }).click()
   await page.getByRole('option', { name: 'Object entries', exact: true }).click()
   await expect(page.getByText('Choose an array from Input')).toBeHidden()
   await expect(page.getByLabel('Key field', { exact: true })).toHaveValue('key')
-  await array.dragTo(path)
+  await array.dragTo(path, drag)
   await expect(page.getByText('Choose an object from Input')).toBeVisible()
-  await object.dragTo(path)
+  await object.dragTo(path, drag)
   await expect(path).toHaveValue('data.models')
 
   await page.getByRole('button', { name: 'Test this node', exact: true }).click()
