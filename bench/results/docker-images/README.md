@@ -117,7 +117,34 @@ enabled on the Code plugin's `serde_json` dependency. The Wasm cook recompiled
 `serde_json`, `wormation-plugin-sdk` and `boa_engine`. The native cook
 reused all external crates. The original v0.85.0 → v0.86.0 replay on
 emulated Linux AMD64 also produced zero external compilations in both
-cooks. Hosted release performance still needs measurement.
+cooks.
+
+#### First hosted fallback: v0.86.0 → v0.87.0
+
+Compare [v0.86.0](https://github.com/wormation/wormation/actions/runs/53285280726)
+with [v0.87.0](https://github.com/wormation/wormation/actions/runs/53312795213).
+The new Dockerfile and `serde.workspace = true` in the worker changed the
+key. Both runners imported `da28b2a9…` from v0.86.0 after missing `32ccae12…`.
+Count `Compiling` lines without `(/src/` in the two current dependency
+stages. Exclude preparation of the seed, application builds and cache export.
+
+| Metric | AMD64 | ARM64 |
+|---|---:|---:|
+| External compilation lines, v0.86.0 → v0.87.0 | 906 → 0 | 904 → 0 |
+| Build and verify including export, v0.86.0 → v0.87.0 | 17m21s → 14m39s | 17m20s → 8m24s |
+| v0.87.0 exact lookup / seed including transfer | 8.7 s / 59.4 s | 8.4 s / 69.7 s |
+| Seed bytes / exported bytes | 1,488,124,593 / 1,488,254,617 | 1,440,601,615 / 1,440,609,069 |
+| Native / Wasm Cargo cook | 11.98 s / 3.78 s | 4.96 s / 2.26 s |
+| Workspace libraries / final binaries | 3m58s / 6m28s | 1m49s / 3m03s |
+| Cache export / separate artifact upload | 32.4 s / 9 s | 23.1 s / 11 s |
+
+From workflow creation through image publication, elapsed time fell from
+19m42s to 16m41s. The v0.87.0 publisher then downloaded both caches in
+15 s and promoted them in 31 s. Through both installer checks, elapsed
+time fell from 22m59s to 19m34s. Summed durations of successful jobs fell
+from 41m59s to 29m51s. These observations confirm reuse across different
+recipes. They do not establish the warm or cold budget against matched
+disabled-cache runs.
 
 ### Reproducing the comparison
 
