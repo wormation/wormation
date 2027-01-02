@@ -5,7 +5,7 @@ import {
 import type { ChartConfig, DashboardDefinition } from '@/lib/dashboards'
 
 export const chartTypes = [
-  { kind: 'stat', label: 'Single value', description: 'Show one count, total or average', icon: Hash },
+  { kind: 'stat', label: 'Single value', description: 'Show a current value or one measure', icon: Hash },
   { kind: 'bar', label: 'Bar', title: 'Bar chart', description: 'Compare categories or time buckets', icon: BarChart3 },
   { kind: 'line', label: 'Line', title: 'Time series', description: 'Track metrics across time', icon: LineChart },
   { kind: 'area', label: 'Area', title: 'Area chart', description: 'Compare filled time series', icon: ChartArea },
@@ -32,15 +32,18 @@ function record(value: unknown): value is Record<string, unknown> {
 // The server validates the definition. Check the version and variant before
 // using it here, since an older UI may be talking to a newer server.
 export function supportsDefinition(def: unknown): def is DashboardDefinition {
-  if (!record(def) || typeof def.version !== 'number' || ![1, 2, 3, 4].includes(def.version)
+  if (!record(def) || typeof def.version !== 'number' || ![1, 2, 3, 4, 5].includes(def.version)
     || !record(def.default_range) || !Array.isArray(def.panels)) return false
   return def.panels.every((panel: unknown) => {
     if (!record(panel) || typeof panel.id !== 'string' || typeof panel.title !== 'string') return false
     if (panel.kind === 'rich_text') {
-      return def.version === 4 && typeof panel.text === 'string'
+      return (def.version === 4 || def.version === 5) && typeof panel.text === 'string'
         && !['source', 'query', 'chart', 'display'].some(key => key in panel)
     }
     const chart = panel.chart
+    if (record(panel.source) && panel.source.kind === 'kv_store' &&
+      (def.version !== 5 || !Array.isArray(panel.source.selections) ||
+       !panel.source.selections.every((s: unknown) => record(s) && typeof s.key === 'string'))) return false
     return !('kind' in panel) && !('text' in panel) && record(panel.source) && record(panel.query)
       && Array.isArray(panel.query.dimensions) && record(chart) && chartTypes.some(type => type.kind === chart.kind)
   })

@@ -40,6 +40,8 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
                     width: 6,
                     height: PanelHeight::Medium,
                     height_px: None,
+                    hide_header: false,
+                    row_id: None,
                 },
                 source: PanelSource::Database {
                     credential_id: cred,
@@ -411,6 +413,8 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
             width: 6,
             height: PanelHeight::Medium,
             height_px: None,
+            hide_header: false,
+            row_id: None,
         },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Bar {
@@ -470,6 +474,8 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
             width: 6,
             height: PanelHeight::Medium,
             height_px: None,
+            hide_header: false,
+            row_id: None,
         },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Line {
@@ -563,6 +569,8 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
             width: 6,
             height: PanelHeight::Medium,
             height_px: None,
+            hide_header: false,
+            row_id: None,
         },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Pie { donut: true },
@@ -732,6 +740,8 @@ async fn internal_table_dashboard_json_path_operators(pool: PgPool) {
             width: 12,
             height: PanelHeight::Medium,
             height_px: None,
+            hide_header: false,
+            row_id: None,
         },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Table { page_size: 25 },
@@ -789,6 +799,8 @@ async fn internal_table_dashboard_json_path_operators(pool: PgPool) {
             width: 6,
             height: PanelHeight::Medium,
             height_px: None,
+            hide_header: false,
+            row_id: None,
         },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Bar {
@@ -920,6 +932,72 @@ async fn filled_table(
         .map(|c| (c.name.clone(), json!(c.id)))
         .collect();
     (schema, serde_json::Value::Object(map))
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn last_value_orders_filtered_rows_before_reading_the_cell(pool: PgPool) {
+    let (schema, c) = filled_table(
+        &pool,
+        &[
+            ("at", Kind::Timestamp),
+            ("seq", Kind::Int),
+            ("reading", Kind::Bigint),
+            ("ok", Kind::Boolean),
+        ],
+        &[
+            json!({"at":"2026-06-02T00:00:00Z","seq":5,"reading":"13"}),
+            json!({"at":"2026-06-01T11:00:00Z","seq":3,"reading":"9007199254740993","ok":false}),
+            json!({"at":"2026-06-01T11:00:00Z","seq":2}),
+            json!({"at":"2026-06-01T10:00:00Z","seq":1,"reading":"23"}),
+            json!({"seq":4,"reading":"17"}),
+        ],
+    )
+    .await;
+    let range = resolve_range(
+        &TimeRange::Custom {
+            start: utc("2026-06-01T00:00:00Z"),
+            end: utc("2026-06-02T00:00:00Z"),
+        },
+        chrono_tz::UTC,
+        Utc::now(),
+        false,
+    )
+    .unwrap();
+    let mut panel: Panel = serde_json::from_value(json!({
+        "id":Uuid::new_v4(), "title":"Latest",
+        "source":{"kind":"internal_table","table_id":schema.table.id},
+        "chart":{"kind":"stat"},
+        "query":{"measures":[{"op":"last","column":c["reading"]}]}
+    }))
+    .unwrap();
+    let run = async |panel: &Panel| {
+        wormation_dashboards::validate_panel(panel).unwrap();
+        query_dashboard_panel(&pool, DEFAULT_TENANT_ID, panel, Some(&range), "UTC", 0)
+            .await
+            .unwrap()
+    };
+    assert_eq!(run(&panel).await.rows, [[json!("17")]]);
+    panel.query.sort = serde_json::from_value(json!([{"field":c["at"]}])).unwrap();
+    assert_eq!(run(&panel).await.rows, [[json!("13")]]);
+    panel.query.sort.clear();
+    panel.query.time_column = Some(schema.columns[0].id.to_string());
+    // A null reading in the last tied row must not fall through to an older value.
+    assert_eq!(run(&panel).await.rows, [[json!(null)]]);
+    panel.query.sort =
+        serde_json::from_value(json!([{"field":c["at"]},{"field":c["seq"]}])).unwrap();
+    assert_eq!(run(&panel).await.rows, [[json!("9007199254740993")]]);
+    panel.query.measures[0].column = Some(schema.columns[3].id.to_string());
+    assert_eq!(run(&panel).await.rows, [[json!(false)]]);
+    panel.query.measures[0].column = Some(schema.columns[2].id.to_string());
+    for (seq, expected) in [(1, json!("23")), (6, json!(null))] {
+        panel.query.filters = serde_json::from_value(json!({
+            "combinator":"and",
+            "children":[{"column":c["seq"],"operator":"equal","value":seq}]
+        }))
+        .unwrap();
+        assert_eq!(run(&panel).await.rows, [[expected]]);
+    }
 }
 
 fn group_panel(

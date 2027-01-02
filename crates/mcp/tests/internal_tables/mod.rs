@@ -89,6 +89,90 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         .structured_content
         .unwrap();
     assert_eq!(entry["value"], 50);
+    let dash_token = issue(
+        &owner,
+        "Dashboard author",
+        [Scope::DashboardsRead, Scope::DashboardsWrite, Scope::KvRead].into(),
+    )
+    .await;
+    let dash = ().serve(transport(dash_token)).await.unwrap();
+    let panel_id = "0e408cb2-529d-452b-ae72-79d9ee74fc43";
+    let saved = dash
+        .call_tool(tool(
+            "save_dashboard",
+            json!({
+                "name":"Page size","definition":{"version":5,"panels":[{
+                    "id":panel_id,"title":"Orders","chart":{"kind":"stat"},"query":{},
+                    "source":{"kind":"kv_store","selections":[{"key":"orders.pageSize"}]}
+                }]}
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let dashboard_id = &saved["dashboard"]["id"];
+    let single = || {
+        tool(
+            "query_dashboard_panel",
+            json!({
+                "dashboard_id":dashboard_id,"expected_revision":1,"panel_id":panel_id
+            }),
+        )
+    };
+    let preview = tool(
+        "preview_dashboard_panel",
+        json!({
+            "panel":saved["dashboard"]["definition"]["panels"][0]
+        }),
+    );
+    for request in [single(), preview] {
+        let response = dash
+            .call_tool(request)
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(response["result"]["rows"][0][0], "50");
+    }
+    let results = dash
+        .call_tool(tool(
+            "query_dashboard_kv_panels",
+            json!({
+                "dashboard_id":dashboard_id,"expected_revision":1,"panel_ids":[panel_id]
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(results["outcomes"][0]["result"]["rows"][0][0], "50");
+    let restricted = issue(&owner, "Dashboard only", [Scope::DashboardsRead].into()).await;
+    let limited = ().serve(transport(restricted)).await.unwrap();
+    assert!(
+        limited
+            .call_tool(single())
+            .await
+            .tool_error()
+            .contains("kv:read")
+    );
+    assert!(
+        !limited
+            .list_tools(None)
+            .await
+            .unwrap()
+            .tools
+            .iter()
+            .any(|t| t.name == "query_dashboard_kv_panels")
+    );
+    let redacted = limited
+        .call_tool(tool("get_dashboard", json!({"id":dashboard_id})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(redacted["kv_panels_redacted"], true);
+    assert!(!redacted.to_string().contains("orders.pageSize"));
     assert_eq!(entry["metadata"]["revision"], created["revision"]);
     assert_eq!(
         wormation_app::kv::get(&pool, owner.tenant_id, "orders.pageSize")

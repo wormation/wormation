@@ -32,12 +32,26 @@ test('shows current names after a rename, including swapped names', () => {
 test('raises the definition version only for features that need it', () => {
   const bar = panelStarter('bar')
   expect(definitionVersion({ ...emptyDefinition(), panels: [bar] })).toBe(1)
+  const row_id = crypto.randomUUID()
+  expect(definitionVersion({ ...emptyDefinition(), panels: [{ ...bar, row_id }] })).toBe(5)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [{ ...richTextPanel(), row_id }] })).toBe(5)
   expect(definitionVersion({ ...emptyDefinition(), panels: [panelStarter('gauge')] })).toBe(2)
   bar.query.dimensions = [{ column: '', kind: 'expression', expression: '{{ $json.a }}' }]
   expect(definitionVersion({ ...emptyDefinition(), panels: [bar] })).toBe(3)
   expect(definitionVersion({ ...emptyDefinition(), version: 3 })).toBe(3)
   expect(definitionVersion({ ...emptyDefinition(), panels: [bar, richTextPanel()] })).toBe(4)
   expect(definitionVersion({ ...emptyDefinition(), version: 4, panels: [bar] })).toBe(4)
+  const stat = panelStarter('stat')
+  expect(stat.hide_header).toBe(true)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [stat] })).toBe(5)
+  delete stat.hide_header
+  stat.query.measures = [{ op: 'last', column: 'status' }]
+  expect(definitionVersion({ ...emptyDefinition(), panels: [stat] })).toBe(5)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [{ ...richTextPanel(), width: 1 }] })).toBe(5)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [{ ...bar, height: 'compact' }] })).toBe(5)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [{ ...bar, height_px: 96 }] })).toBe(5)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [{ ...richTextPanel(), hide_header: true }] })).toBe(5)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [{ ...panelStarter('stat'), hide_header: false }] })).toBe(2)
 })
 
 test('names empty expression groups in tables', () => {

@@ -1,4 +1,6 @@
 use chrono::Utc;
+mod kv;
+pub use kv::query_kv_panels;
 use sha2::{Digest, Sha256};
 use wormation_dashboards::{
     DashboardDefinition, DashboardPanel, Panel, PanelErrorKind, PanelSource, QueryResult,
@@ -74,14 +76,22 @@ pub async fn get(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Record, Dashbo
     Ok(record)
 }
 
-/// Redact database query/connection details for callers without Operator/runs:read access.
-pub fn redact_for_viewer(record: &mut Record, can_read_database: bool) {
-    if can_read_database {
-        return;
-    }
+/// Keep only safe panel details when the caller lacks access to a source.
+pub fn redact_for_viewer(record: &mut Record, can_read_database: bool, can_read_kv: bool) {
     for panel in &mut record.definition.0.panels {
+        if let DashboardPanel::Data(p) = panel
+            && p.source.is_kv()
+            && !can_read_kv
+        {
+            p.layout.description.clear();
+            p.source = PanelSource::KvStore { selections: vec![] };
+            p.chart = wormation_dashboards::ChartConfig::Stat;
+            p.display = Default::default();
+            p.query = Default::default();
+        }
         if let DashboardPanel::Data(panel) = panel
             && panel.source.is_database()
+            && !can_read_database
         {
             panel.source = PanelSource::Database {
                 credential_id: Uuid::nil(),
@@ -90,6 +100,7 @@ pub fn redact_for_viewer(record: &mut Record, can_read_database: bool) {
                 time_zone: None,
             };
             panel.query = wormation_dashboards::PanelQuery::default();
+            panel.display.stat = None;
         }
     }
 }
@@ -105,7 +116,25 @@ pub async fn save(
     description: &str,
     definition: &DashboardDefinition,
     can_read_credentials: bool,
+    can_read_kv: bool,
 ) -> Result<Record, DashboardAppError> {
+    if !can_read_kv {
+        if definition.has_kv_panels() {
+            return Err(DashboardAppError::Permission("kv:read required".into()));
+        }
+        if let Some(id) = id {
+            let current = get(pool, tenant, id).await?;
+            // The UPDATE compares the same revision again under FOR UPDATE.
+            if current.revision != expected_revision {
+                return Err(SaveError::Conflict.into());
+            }
+            if current.definition.0.has_kv_panels() {
+                return Err(DashboardAppError::Permission(
+                    "kv:read required to edit this dashboard".into(),
+                ));
+            }
+        }
+    }
     if definition.has_database_panels() && !can_read_credentials {
         return Err(DashboardAppError::Permission(
             "credentials:read is required to create or change database panels".into(),
@@ -155,14 +184,20 @@ pub async fn duplicate(
     source_id: Uuid,
     new_name: Option<&str>,
     can_read_credentials: bool,
+    can_read_kv: bool,
 ) -> Result<Record, DashboardAppError> {
     let source = get(pool, tenant, source_id).await?;
+    if source.definition.0.has_kv_panels() && !can_read_kv {
+        return Err(DashboardAppError::Permission(
+            "kv:read required to duplicate this dashboard".into(),
+        ));
+    }
     if source.definition.0.has_database_panels() && !can_read_credentials {
         return Err(DashboardAppError::Permission(
             "credentials:read is required to duplicate a dashboard with database panels".into(),
         ));
     }
-    Ok(dashboards::duplicate(pool, tenant, actor, source_id, new_name).await?)
+    Ok(dashboards::duplicate_record(pool, tenant, actor, source, new_name).await?)
 }
 
 pub async fn delete(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<bool, DashboardAppError> {
@@ -170,6 +205,7 @@ pub async fn delete(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<bool, Dashb
 }
 
 pub struct PanelPermissions {
+    pub kv_read: bool,
     pub tables_read: bool,
     pub database_read: bool,
     pub database_preview: bool,
@@ -274,7 +310,7 @@ pub async fn query_saved_panel(
         pool,
         tenant,
         record.definition.0.time_zone.as_deref(),
-        Some(effective_range),
+        (!panel.source.is_kv()).then_some(effective_range),
         panel.source.is_database(),
     )
     .await?;
@@ -317,7 +353,7 @@ pub async fn preview_panel(
         pool,
         tenant,
         dashboard_tz,
-        Some(effective_range),
+        (!panel.source.is_kv()).then_some(effective_range),
         panel.source.is_database(),
     )
     .await?;
@@ -351,6 +387,10 @@ async fn execute_panel(
     perms: &PanelPermissions,
 ) -> Result<PanelQueryOutcome, DashboardAppError> {
     match &panel.source {
+        PanelSource::KvStore { .. } => {
+            let mut outcomes = kv::read(pool, tenant, &[panel], tz_name, perms).await?;
+            Ok(outcomes.remove(0))
+        }
         PanelSource::InternalTable { .. } => {
             if !perms.tables_read {
                 return Ok(PanelQueryOutcome::Failed {

@@ -54,7 +54,7 @@ export function plotWarning(panel: Panel, result: QueryResult): string | undefin
   }
 }
 
-export function groupedChartOption(panel: Panel, result: QueryResult, theme: ReturnType<typeof chartThemeTokens>): EChartsCoreOption | undefined {
+export function groupedChartOption(panel: Panel, result: QueryResult, theme: ReturnType<typeof chartThemeTokens>, compact = false): EChartsCoreOption | undefined {
   const { chart, display } = panel
   const { rows, columns } = result
   const { unit } = display
@@ -68,17 +68,18 @@ export function groupedChartOption(panel: Panel, result: QueryResult, theme: Ret
   }
   if (chart.kind === 'gauge') {
     const raw = rows[0]?.[0]
+    const width = compact ? 4 : 10
     return {
       color, tooltip,
       series: [{
         type: 'gauge', min: chart.min, max: chart.max, splitNumber: 4, radius: '86%',
-        center: ['50%', '51%'], progress: { show: true, width: 10, roundCap: true },
-        axisLine: { lineStyle: { width: 10, color: [[1, theme.border]] } },
-        axisTick: { show: false }, splitLine: { length: 5, lineStyle: { color: theme.muted } },
-        axisLabel: { ...text, distance: 12, formatter: (v: number) => formatCompactAxis(v) },
+        center: ['50%', '51%'], progress: { show: true, width, roundCap: true },
+        axisLine: { lineStyle: { width, color: [[1, theme.border]] } },
+        axisTick: { show: false }, splitLine: { show: !compact, length: 5, lineStyle: { color: theme.muted } },
+        axisLabel: { ...text, show: !compact, distance: 12, formatter: (v: number) => formatCompactAxis(v) },
         pointer: { width: 4, length: '55%' },
-        title: { ...text, offsetCenter: [0, '88%'] },
-        detail: { color: theme.text, fontSize: 18, offsetCenter: [0, '58%'], formatter: () => statValue(panel, result) },
+        title: { ...text, show: !compact, offsetCenter: [0, '88%'] },
+        detail: { color: theme.text, fontSize: compact ? 12 : 18, offsetCenter: [0, '58%'], formatter: () => statValue(panel, result) },
         data: [{
           name: columns[0]?.label, value: Math.max(chart.min, Math.min(chart.max, Number(raw))),
           exact: formatExactValue(raw, columns[0], unit, undefined, result),
@@ -93,10 +94,10 @@ export function groupedChartOption(panel: Panel, result: QueryResult, theme: Ret
         color, tooltip,
         series: [{
           type: 'tree', data: [{ name: panel.title, children: data }], roam: true,
-          top: 16, bottom: 16, left: '12%', right: '29%', initialTreeDepth: -1,
+          top: compact ? 8 : 16, bottom: compact ? 8 : 16, left: '12%', right: compact ? '12%' : '29%', initialTreeDepth: -1,
           lineStyle: { color: theme.muted }, symbolSize: 8,
-          label: { ...text, position: 'top', width: 90, overflow: 'truncate' },
-          leaves: { label: { position: 'right', formatter: ({ data }: { data: Branch }) =>
+          label: { ...text, show: !compact, position: 'top', width: 90, overflow: 'truncate' },
+          leaves: { label: { show: !compact, position: 'right', formatter: ({ data }: { data: Branch }) =>
             data.exact == null ? data.name : `${data.name}: ${data.exact}` } },
         }],
       }
@@ -104,12 +105,13 @@ export function groupedChartOption(panel: Panel, result: QueryResult, theme: Ret
     return {
       color, tooltip,
       series: [{
-        type: 'treemap', name: panel.title, data, top: 4, bottom: 30, left: 4, right: 4, roam: false,
+        type: 'treemap', name: panel.title, data, top: 4, bottom: compact ? 4 : 30, left: 4, right: 4, roam: false,
+        nodeClick: compact ? false : 'zoomToNode',
         levels: [{ upperLabel: { show: false } }],
-        visibleMin: 0, upperLabel: { ...text, show: columns.length > 2, height: 22 },
+        visibleMin: 0, upperLabel: { ...text, show: !compact && columns.length > 2, height: 22 },
         itemStyle: { borderWidth: 1, gapWidth: 2, borderColor: theme.border },
-        label: { formatter: ({ data }: { data: Branch }) => `${data.name}\n${data.exact ?? ''}` },
-        breadcrumb: { itemStyle: { color: theme.popover, borderColor: theme.border, textStyle: text } },
+        label: { show: !compact, formatter: ({ data }: { data: Branch }) => `${data.name}\n${data.exact ?? ''}` },
+        breadcrumb: { show: !compact, itemStyle: { color: theme.popover, borderColor: theme.border, textStyle: text } },
       }],
     }
   }
@@ -124,14 +126,14 @@ export function groupedChartOption(panel: Panel, result: QueryResult, theme: Ret
     return {
       color, tooltip,
       series: [{
-        type: 'funnel', top: 8, bottom: 8, left: '4%', width: '59%', gap: 2, sort: 'descending',
-        label: { ...text, position: 'right', overflow: 'truncate', width: 96 },
+        type: 'funnel', top: 8, bottom: 8, left: '4%', width: compact ? '92%' : '59%', gap: compact ? 0 : 2, sort: 'descending',
+        label: { ...text, show: !compact, position: 'right', overflow: 'truncate', width: 96 },
         itemStyle: { borderColor: theme.border },
         data: groups.map((group) => ({ ...group, value: group.value[0] })),
       }],
     }
   }
-  const legend = { show: display.show_legend, type: 'scroll', bottom: 0, textStyle: text }
+  const legend = { show: !compact && display.show_legend, type: 'scroll', bottom: 0, textStyle: text }
   if (chart.kind === 'radar') {
     const indicator = measures.map((m, i) => {
       const values = groups.map((g) => g.value[i] ?? 0)
@@ -142,7 +144,7 @@ export function groupedChartOption(panel: Panel, result: QueryResult, theme: Ret
     return {
       color, tooltip, legend,
       radar: {
-        indicator, axisName: text, radius: '58%', center: ['50%', display.show_legend ? '46%' : '50%'],
+        indicator, axisName: { ...text, show: !compact }, radius: compact ? '82%' : '58%', center: ['50%', legend.show ? '46%' : '50%'],
         splitArea: { show: false }, splitLine: { lineStyle: { color: theme.border } },
         axisLine: { lineStyle: { color: theme.muted } },
       },
@@ -151,10 +153,11 @@ export function groupedChartOption(panel: Panel, result: QueryResult, theme: Ret
   }
   return {
     color, legend, tooltip,
-    parallel: { left: '15%', right: '15%', top: 36, bottom: display.show_legend ? 42 : 16 },
+    parallel: { left: '15%', right: '15%', top: compact ? 4 : 36, bottom: compact ? 4 : legend.show ? 42 : 16 },
     parallelAxis: measures.map((m, dim) => ({
-      dim, name: m.label, type: 'value', nameTextStyle: text, axisLine: { lineStyle: { color: theme.muted } },
-      axisLabel: { ...text, formatter: (v: number) => formatCompactAxis(v) },
+      dim, name: compact ? '' : m.label, type: 'value', nameTextStyle: text, axisLine: { lineStyle: { color: theme.muted } },
+      // Parallel coordinates compute label visibility from the axis layout.
+      axisLabel: { ...text, formatter: (v: number) => compact ? '' : formatCompactAxis(v) },
     })),
     series: groups.map((group) => ({
       name: group.name, type: 'parallel', lineStyle: { width: 2, opacity: 0.75 }, data: [group],

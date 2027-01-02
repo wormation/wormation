@@ -21,6 +21,7 @@ fn map_err(error: DashboardAppError) -> Status {
 
 fn panel_perms(caller: &auth::Principal) -> PanelPermissions {
     PanelPermissions {
+        kv_read: caller.allows(Scope::KvRead),
         tables_read: caller.allows(Scope::TablesRead),
         database_read: caller.role >= Role::Operator && caller.allows(Scope::RunsRead),
         database_preview: caller.allows(Scope::DashboardsWrite)
@@ -31,6 +32,7 @@ fn panel_perms(caller: &auth::Principal) -> PanelPermissions {
 fn record_to_proto(
     record: wormation_db::dashboards::Record,
     redacted: bool,
+    kv_panels_redacted: bool,
 ) -> Result<pb::DashboardRecord, Status> {
     let definition_json = serde_json::to_string(&record.definition.0)
         .map_err(|_| Status::internal("could not encode dashboard definition"))?;
@@ -43,6 +45,7 @@ fn record_to_proto(
         created_at: record.created_at.to_rfc3339(),
         updated_at: record.updated_at.to_rfc3339(),
         database_panels_redacted: redacted,
+        kv_panels_redacted,
     })
 }
 
@@ -128,9 +131,11 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
         let can_db = caller.role >= Role::Operator && caller.allows(Scope::RunsRead);
         let has_db = record.definition.0.has_database_panels();
         let redacted = has_db && !can_db;
-        dashboards::redact_for_viewer(&mut record, can_db);
+        let kv = caller.allows(Scope::KvRead);
+        let kv_redacted = !kv && record.definition.0.has_kv_panels();
+        dashboards::redact_for_viewer(&mut record, can_db, kv);
         Ok(Response::new(pb::GetDashboardResponse {
-            dashboard: Some(record_to_proto(record, redacted)?),
+            dashboard: Some(record_to_proto(record, redacted, kv_redacted)?),
         }))
     }
 
@@ -157,6 +162,7 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
             &input.description,
             &definition,
             caller.allows(Scope::CredentialsRead),
+            caller.allows(Scope::KvRead),
         )
         .await
         .map_err(map_err)?;
@@ -172,7 +178,7 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
         )
         .await;
         Ok(Response::new(pb::SaveDashboardResponse {
-            dashboard: Some(record_to_proto(record, false)?),
+            dashboard: Some(record_to_proto(record, false, false)?),
         }))
     }
 
@@ -190,6 +196,7 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
             source_id,
             Some(&input.name),
             caller.allows(Scope::CredentialsRead),
+            caller.allows(Scope::KvRead),
         )
         .await
         .map_err(map_err)?;
@@ -201,7 +208,7 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
         )
         .await;
         Ok(Response::new(pb::DuplicateDashboardResponse {
-            dashboard: Some(record_to_proto(record, false)?),
+            dashboard: Some(record_to_proto(record, false, false)?),
         }))
     }
 
@@ -244,6 +251,35 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
         .map_err(map_err)?;
         Ok(Response::new(pb::QueryPanelResponse {
             outcome: Some(outcome_to_proto(outcome)?),
+        }))
+    }
+
+    async fn query_kv_panels(
+        &self,
+        req: Request<pb::QueryKvPanelsRequest>,
+    ) -> Result<Response<pb::QueryKvPanelsResponse>, Status> {
+        let caller = auth::principal(&req)?;
+        let input = req.get_ref();
+        let ids = input
+            .panel_ids
+            .iter()
+            .map(|s| parse_id(s))
+            .collect::<Result<Vec<_>, _>>()?;
+        let results = dashboards::query_kv_panels(
+            &self.0.pool,
+            caller.tenant_id,
+            parse_id(&input.dashboard_id)?,
+            input.expected_revision,
+            &ids,
+            &panel_perms(caller),
+        )
+        .await
+        .map_err(map_err)?;
+        Ok(Response::new(pb::QueryKvPanelsResponse {
+            outcomes: results
+                .into_iter()
+                .map(outcome_to_proto)
+                .collect::<Result<_, _>>()?,
         }))
     }
 

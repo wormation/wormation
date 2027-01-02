@@ -1,8 +1,142 @@
 = Dashboards
 
-Build dashboards from Internal Tables and connected databases without writing SQL.
-All twelve data panel types can share a half-open `[start, end)` time filter in the dashboard URL.
+Build dashboards from KV Store, Internal Tables and connected databases without writing SQL.
+Internal Table and database panels can share a half-open `[start, end)` time filter in the dashboard URL.
 Use Bar, Line, Area or Pie to explore a distribution or trend, and Table for rows or grouped summaries.
+
+== Show current KV Store readings
+
+Choose *Single value*, *Gauge* or *Table*, then *KV Store*. Search by prefix
+or enter a literal key, even before its first write. Dots belong to the key.
+For `erp.sync` containing `{"processed":1482,"failed":3}`, enter `processed`
+in *Property* and `orders` in *Unit*. A second panel can read `failed`.
+Use `items[0].price` to select an array element or select *Array length* to count items.
+Paths support up to eight levels and 256 bytes.
+
+Single value supports every KV type: text, number, Boolean, date, date and time,
+object, array and null. For dates, select just the key and choose *Single value formatting*
+→ *Date display* to change the format. If the panel has a property left over from
+a different type, edit the panel, choose *Use whole value*, apply and save.
+The dashboard never substitutes the entire key when a property fails.
+
+Single value and Table display objects and arrays as JSON text. Leave *Property*
+empty to include the whole value. Gauge requires a number and clamps only the needle.
+Table displays up to 50 selections in the chosen order, including missing keys,
+types, status and update and expiry times.
+*View data* and downloads contain the selected readings. Only explicitly selecting
+the whole object includes its other properties.
+
+These read-only panels show current values regardless of zoom or time range.
+Manual and triggered runs share one store per tenant. A daily counter needs
+a flow to reset it. To chart history, also append readings to an Internal Table.
+All readers can see titles. Store secrets in *Credentials*. Keep sensitive data out of panels.
+
+=== Monitor an integration
+
+. After each successful five-minute sync, set `heartbeat.erp` to Boolean `true`
+with *Expires after* set to `900` seconds.
+. Add a Single value panel for the key. Enable *Single value formatting*.
+Map Boolean `true` to green *Healthy* and `false` to red *Offline*.
+. Set *Missing or expired key* to orange *No heartbeat* and *Null value* to grey *Unknown*.
+Apply, save and select a refresh interval, for example 30 seconds.
+
+At expiry the dashboard clears the old reading and rechecks the key even with
+auto-refresh off. A successful write can renew it. Missing, deleted and expired
+keys look alike. A missing property, type mismatch or read error has its own state.
+A dashboard read never extends expiry.
+
+=== Format a Single value
+
+These settings work with all three sources. Add up to 32 typed mappings and
+32 increasing numeric thresholds. Text `00123`, Boolean `false` and numeric zero
+retain their types. An exact match replaces the value and unit. Otherwise the
+highest threshold at or below the unrounded reading wins. For example, choose
+a green base, orange from 50 and red from 90. Give every color a meaningful label.
+Downloads keep the reading independently of its display label.
+
+Choose ISO or localized display for dates. Relative time and *Stale after*
+(1 to 31536000 seconds) compare the reading itself with the current time.
+Local dates and times keep their original calendar fields. Elapsed time uses the
+dashboard zone and flags ambiguous or nonexistent clock times. Absolute timestamps
+display in the dashboard zone. Clear numeric units and decimals before using date settings.
+
+== Show the last matching value
+
+For an Internal Table or connected database, choose *Single value → Last value*.
+Select the field to display, such as `status`. Set *Order by* to `created_at`
+and *Tie-breaker* to an increasing ID when several events can share a timestamp.
+For KV Store, select the key directly to show its current value.
+
+To change the caption above a Single value, enter a *Measure label* under
+*Data → Measures*. For example, for the `value` property of a `data` JSON
+column, enter `Current reading`. Clear the field to restore the automatic
+label. The label also appears in *View data* and exports. It leaves the
+panel title, JSON path and value unchanged.
+
+The panel applies filters and the selected time range first. It takes the row
+with the greatest non-null order value, then the greatest tie-breaker.
+The last row can contain a null. Both a null cell and an empty result show
+*No data* by default. A maximum would instead find the largest value in the
+displayed column.
+
+If you leave *Order by* unset, the panel uses its time column. Internal Tables
+use table row order when neither column is set and to resolve remaining ties.
+A connected database needs an order or time column. If the leading rows still
+tie, the panel asks for a unique tie-breaker.
+
+In version 5, use `query.measures: [{"op":"last","column":"status"}]` and
+`query.sort: [{"field":"created_at","direction":"desc"},{"field":"id","direction":"desc"}]`.
+Use column IDs for Internal Tables. These sort fields refer to source columns.
+
+== Resize any panel
+
+Choose *Edit* and drag a panel's right edge, bottom edge or corner.
+You can also choose a width of 1, 2, 3, 4, 6, 8 or 12 columns and a height
+preset. On a narrow panel, open *Panel size and actions* to find these options.
+Choose *C* for *Compact* (80 px of content plus the header), then *Save*.
+Custom body heights range from 80 to 1000 px. These sizes apply to charts,
+tables, Single value and Rich Text.
+
+Narrow screens give panels more columns. Small plots hide labels, legends
+and zoom controls when space is limited. Choose *Expand panel* to see the
+full chart or *View data* for exact readings and exports.
+
+=== Arrange panels in rows
+
+Choose *Edit* and drag a panel to *Drop on own row* above, between or
+below the existing rows. The panel keeps its width and starts at the left
+edge. The rest of its row stays empty until you add another panel to it.
+
+To place two panels side by side, drag one over the left or right side
+of the other. The vertical line shows where it will go. You can also drop
+it on *Place beside* in the empty part of the row. This works even if the
+other panel previously had its own row. Choose widths that fit within the
+12 columns. Wider combinations wrap, as do panels on narrow screens.
+
+You can also turn on *Own row* beside the size controls. On narrow panels,
+open *Panel size and actions* first. Use *Move panel earlier* or
+*Move panel later* to change the order. Turn off *Own row* to return a
+single panel to automatic placement. Choose *Save*.
+
+Panels in a shared row with the same height setting line up along their
+top and bottom edges. A panel with a hidden header uses the extra space for
+its content. Rows with all headers hidden keep their compact height.
+
+=== Hide a panel header
+
+New *Single value* panels start with the header hidden. The reading and its
+label remain visible. Existing panels keep their saved layout.
+
+To change this for any panel, choose *Edit → Edit panel* and toggle
+*Hide panel header* under *Display* or below the Rich Text description.
+Apply the change and save the dashboard. You can also use the crossed-eye
+button beside the height controls.
+
+The hidden header takes up no space. Hover over the panel or tab to the
+*Panel actions* button in the upper-right corner to expand it or view its data.
+On touchscreens, tap the three dots. The title and description are still
+available to screen readers and in the editor and expanded view.
+Keep sensitive information out of these fields.
 
 == Explain a metric with Rich Text
 
@@ -106,12 +240,18 @@ Auto-refresh keeps custom bounds fixed. Moving a chart's slider changes only tha
 
 JSON stores ordered `columns` and `rows`, preserving nulls and exact numeric strings.
 It includes the resolved range, time zone, zero-based page, `has_more`, `truncated` and available UTC `bucket_bounds`.
+For KV Store, the `kv` array follows the row order and records each selection's
+`state`, `kind`, `updated_at` and `expires_at`. For an existing key, `source_kind`
+identifies the stored type before projection. Numbers use decimal strings.
+Object and array cells contain JSON text so large nested integers keep all their digits.
+Use `state` to distinguish a stored `null` from a missing key or property.
 CSV includes headers and formatted units. Nulls become empty cells, structured values become JSON text and formula-like text receives a protective apostrophe.
 Both downloads stay in the browser and use the current authorized result.
 
 == Sources
 
 * **Internal Tables** execute directly on the server through the tenant-scoped table service with a 10 s timeout and bounded concurrency (4 queries per server).
+* **KV Store** reads exact keys directly on the server. A refresh combines saved panel IDs and reads at most 50 distinct keys per database query. No workflow or worker is needed.
 * **Connected databases** (PostgreSQL, MySQL, MariaDB, and SQL Server) execute on workers through a dedicated `dashboard_queries` queue (4 concurrent per worker, 2 per credential across all workers, 15 s timeout). Always configure a **read-only database user** for dashboard connections.
 
 External database credentials stay on workers. Oracle and IBM Db2 are not offered as dashboard sources.
@@ -157,6 +297,7 @@ Relative ranges for database panels round down to 10-second boundaries so concur
 
 * `dashboards:read` (Viewer and above): list, view, and run saved panels (`QueryPanel`). Internal Table panels also require `tables:read`.
 * `dashboards:write` (Editor and above): create, edit, duplicate, delete, and preview unsaved panels (`PreviewPanel`).
+* **KV panels** additionally require `kv:read` for viewing, previewing, saving or copying. A redacted dashboard cannot be overwritten or duplicated. No KV write permission is needed.
 * **Database panels:** creating or editing requires `credentials:read`; viewing requires the **Operator** role and `runs:read`. Viewers see the panel title and a permission notice without query or connection details.
 
 == MCP tools
@@ -165,10 +306,31 @@ The Management MCP server exposes:
 
 * `list_dashboards`, `get_dashboard`, `query_dashboard_panel`, `get_dashboard_query_result` (`dashboards:read`)
 * `save_dashboard`, `delete_dashboard`, `preview_dashboard_panel` (`dashboards:write`)
+* `query_dashboard_kv_panels` (`dashboards:read` and `kv:read`): supply `dashboard_id`, `expected_revision` and 1–24 saved `panel_ids`. Results follow input order. Split responses larger than 1 MiB into smaller requests.
 
 Existing OAuth connections do not automatically receive new tools.
 
-To add context with `save_dashboard`, use version 4 and include a panel like this in `definition.panels`:
+For `save_dashboard`, this version 5 definition reads one property:
+
+[source,json]
+----
+{
+  "version": 5,
+  "panels": [{
+    "id": "ef8a609b-c473-41d7-88ac-142785c73b12",
+    "title": "Orders processed",
+    "source": {"kind":"kv_store","selections":[{"key":"erp.sync","path":"processed"}]},
+    "chart": {"kind":"stat"},
+    "query": {},
+    "display": {"unit":"orders","stat":{
+      "thresholds":[{"from":100,"show":{"label":"On target","color":"green"}}],
+      "missing":{"label":"Waiting"}
+    }}
+  }]
+}
+----
+
+To add context with `save_dashboard`, use version 4 or later and include a panel like this in `definition.panels`:
 
 [source,json]
 ----
@@ -222,7 +384,16 @@ Upgrade all workers and servers before enabling new dashboard writes through the
 Preserve the stored version on later saves, even if you remove a panel.
 Use at least version 2 for `stat`, `area`, `gauge`, `funnel`, `tree`, `treemap`, `parallel` or `radar`.
 Saving an expression requires at least version 3.
-Saving Rich Text requires version 4. Upgrade all servers before writing version 4 and reload older Admin UI clients.
+Saving Rich Text requires at least version 4. Reload older Admin UI clients after upgrading.
+KV sources, `display.stat`, `last`, widths 1 and 2, `height: "compact"`,
+`height_px` below 180, `hide_header: true` and `row_id` require version 5.
+When creating panels via MCP, set `hide_header` and `row_id` on the panel itself.
+Give consecutive panels the same UUID in `row_id` to keep them in a separate
+row. Use a unique UUID for a panel on its own. Omitting both settings keeps
+the header visible and lets the grid place the panel automatically.
+Upgrade readers, recovery tools,
+workers and servers before saving through the UI or MCP. Keep a pre-upgrade backup
+to restore compatible definitions before rollback. KV results are transient.
 Replace expression groups and the negated filters before a rollback.
 Older results without bucket boundaries remain readable; refresh to enable selection.
 Before rolling back to older binaries, restore compatible version 1 definitions from a pre-upgrade backup.

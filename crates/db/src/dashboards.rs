@@ -241,6 +241,17 @@ pub async fn duplicate(
         .await
         .map_err(SaveError::Database)?
         .ok_or(SaveError::NotFound)?;
+    duplicate_record(pool, tenant, actor, source, new_name).await
+}
+
+/// Copy the exact revision that the caller authorized, without a second read.
+pub async fn duplicate_record(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    source: Record,
+    new_name: Option<&str>,
+) -> std::result::Result<Record, SaveError> {
     let fallback = format!("{} (copy)", source.name);
     let name = new_name
         .map(str::trim)

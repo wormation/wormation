@@ -61,6 +61,10 @@ impl ServerHandler for Mcp {
                     admin || tenant(parts, Scope::EnvironmentVariablesWrite).is_ok()
                 }
                 "list_kv_keys" | "get_kv_key" => tenant(parts, Scope::KvRead).is_ok(),
+                "query_dashboard_kv_panels" => {
+                    tenant(parts, Scope::KvRead).is_ok()
+                        && tenant(parts, Scope::DashboardsRead).is_ok()
+                }
                 "set_kv_key" | "delete_kv_key" => {
                     tenant(parts, Scope::KvRead).is_ok() && tenant(parts, Scope::KvWrite).is_ok()
                 }

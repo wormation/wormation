@@ -132,7 +132,7 @@ mod tests {
         let mut tools = wormation_mcp::management_tools();
         assert_eq!(
             tools.len(),
-            162,
+            163,
             "Review each changed tool for inclusion in the six narrower profiles before updating the catalogue count"
         );
         for publish in [Scope::FlowsWrite, Scope::Admin] {
@@ -170,6 +170,7 @@ mod tests {
                     "get_kv_key",
                     "set_kv_key",
                     "delete_kv_key",
+                    "query_dashboard_kv_panels",
                     "get_ai_overview",
                     "list_used_models",
                     "list_ai_model_references",

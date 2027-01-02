@@ -10,6 +10,8 @@ service DashboardService {
   rpc DeleteDashboard(DeleteDashboardRequest) returns (DeleteDashboardResponse);
   // Executes only a saved panel definition; viewers cannot supply or alter queries.
   rpc QueryPanel(QueryPanelRequest) returns (QueryPanelResponse);
+  // Reads only saved KV panels at one revision, in request order.
+  rpc QueryKvPanels(QueryKvPanelsRequest) returns (QueryKvPanelsResponse);
   // Previews an unsaved panel definition; requires authoring rights.
   rpc PreviewPanel(PreviewPanelRequest) returns (PreviewPanelResponse);
   // Polls an asynchronous external database dashboard query.
@@ -51,6 +53,7 @@ message DashboardRecord {
   string updated_at = 7;
   // True when database panels were redacted because the caller lacks Operator/runs:read.
   bool database_panels_redacted = 8;
+  bool kv_panels_redacted = 9;
 }
 
 message GetDashboardResponse {
@@ -130,6 +133,16 @@ message PanelQueryOutcome {
 
 message QueryPanelResponse {
   PanelQueryOutcome outcome = 1;
+}
+
+message QueryKvPanelsRequest {
+  string dashboard_id = 1;
+  int32 expected_revision = 2;
+  repeated string panel_ids = 3;
+}
+
+message QueryKvPanelsResponse {
+  repeated PanelQueryOutcome outcomes = 1;
 }
 
 message PreviewPanelResponse {

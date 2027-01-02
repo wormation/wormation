@@ -581,6 +581,11 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         (2, "stat", serde_json::json!([])),
         (3, "pie", hour_of_day.clone()),
         (4, "gauge", serde_json::json!([])),
+        (
+            5,
+            "bar",
+            serde_json::json!([{"kind":"category","column":order.1}]),
+        ),
     ] {
         let mut definition = serde_json::json!({
             "version": version,
@@ -590,6 +595,16 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
                 "chart": {"kind":chart}, "query":{"dimensions":dimensions, "measures":[{"op":"count_rows"}]}
             }]
         });
+        if version == 5 {
+            definition["panels"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "id":Uuid::new_v4(),"title":"Heartbeat","chart":{"kind":"stat"},"query":{},
+                    "source":{"kind":"kv_store","selections":[{"key":"absent.heartbeat"}]},
+                    "display":{"stat":{"missing":{"label":"No heartbeat","color":"orange"}}}
+                }));
+        }
         if version == 4 {
             definition["panels"]
                 .as_array_mut()
@@ -885,7 +900,7 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     let dashboards = wormation_db::dashboards::list(&pool, restored, None)
         .await
         .unwrap();
-    assert_eq!(dashboards.len(), 4);
+    assert_eq!(dashboards.len(), 5);
     for summary in dashboards {
         let dashboard = wormation_db::dashboards::get(&pool, restored, summary.id)
             .await
@@ -895,12 +910,23 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         assert_eq!(
             definition["version"],
             match summary.name.as_str() {
+                "bar" => 5,
                 "gauge" => 4,
                 "pie" => 3,
                 "stat" => 2,
                 _ => 1,
             }
         );
+        if summary.name == "bar" {
+            assert_eq!(
+                definition["panels"][1]["source"]["selections"][0]["key"],
+                "absent.heartbeat"
+            );
+            assert_eq!(
+                definition["panels"][1]["display"]["stat"]["missing"]["label"],
+                "No heartbeat"
+            );
+        }
         if summary.name == "gauge" {
             assert_eq!(definition["panels"][1], instructions);
         }

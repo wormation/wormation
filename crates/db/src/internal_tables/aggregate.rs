@@ -417,6 +417,19 @@ impl SqlExpr {
     }
 }
 
+fn row_value_sql(col: &Column) -> String {
+    let ident = column_sql(col.id);
+    if col.kind == Kind::Timestamp {
+        format!("to_jsonb({ident} AT TIME ZONE 'UTC') #>> '{{}}' || 'Z'")
+    } else if col.kind == Kind::IpAddress {
+        format!("host({ident})")
+    } else if col.kind.is_collection() {
+        format!("to_jsonb({ident})::text")
+    } else {
+        format!("{ident}::text")
+    }
+}
+
 fn measure_sql_expr(
     measure: &Measure,
     schema: &Schema,
@@ -427,6 +440,39 @@ fn measure_sql_expr(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     match measure.op {
+        MeasureOp::Last => {
+            let col = resolve_col(schema, measure.column.as_deref().unwrap_or_default())?;
+            let id = Some(col.id.to_string());
+            if let Some(path) = raw_path {
+                if col.kind != Kind::Json {
+                    return Err(DashboardError::new(
+                        PanelErrorKind::InvalidQuery,
+                        format!("{}: JSON path requires a JSON column", col.name),
+                    ));
+                }
+                let segs = parse_json_path(path).map_err(|e| {
+                    DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+                })?;
+                let label = json_path_label(&col.name, &segs);
+                return Ok((
+                    SqlExpr::JsonExtract {
+                        prefix: String::new(),
+                        ident: column_sql(col.id),
+                        path: to_pg_text_array(&segs),
+                        suffix: String::new(),
+                    },
+                    "text".into(),
+                    id,
+                    Some(format!("Last value of {label}")),
+                ));
+            }
+            Ok((
+                SqlExpr::Static(row_value_sql(col)),
+                kind_name(col.kind).into(),
+                id,
+                None,
+            ))
+        }
         MeasureOp::CountRows => Ok((
             SqlExpr::Static("count(*)::text".into()),
             "bigint".into(),
@@ -952,16 +998,7 @@ async fn run_row_table(
         match *entry {
             RowTableColumnRef::Regular(idx) => {
                 let col = cols[idx];
-                let ident = column_sql(col.id);
-                let expr = if col.kind == Kind::Timestamp {
-                    format!("to_jsonb({ident} AT TIME ZONE 'UTC') #>> '{{}}' || 'Z'")
-                } else if col.kind == Kind::IpAddress {
-                    format!("host({ident})")
-                } else if col.kind.is_collection() {
-                    format!("to_jsonb({ident})::text")
-                } else {
-                    format!("{ident}::text")
-                };
+                let expr = row_value_sql(col);
                 select_exprs.push(SqlExpr::Static(format!("{expr} AS c{out_idx}")));
                 if let Some(meta) = option_meta_for(col) {
                     option_meta.insert(col.id.to_string(), meta);
@@ -1100,6 +1137,7 @@ async fn run_row_table(
     let link_labels = fetch_link_labels(tx, tenant, schema, &link_cols, &rows_out).await;
 
     Ok(QueryResult {
+        kv: vec![],
         columns: result_cols,
         rows: rows_out,
         series: Vec::new(),
@@ -1322,7 +1360,26 @@ async fn run_aggregate(
     if let Some(f) = filters {
         rows::apply_filters(&mut q, schema, f)?;
     }
-    if !group_exprs.is_empty() {
+    let last = panel.query.is_last();
+    if last {
+        let mut order = Vec::new();
+        for field in panel.query.last_order() {
+            let col = resolve_col(schema, field)?;
+            if !is_groupable(col.kind) {
+                return Err(DashboardError::new(
+                    PanelErrorKind::InvalidQuery,
+                    format!("{}: select a sortable column for Last value", col.name),
+                ));
+            }
+            let ident = column_sql(col.id);
+            if order.is_empty() {
+                q.push(format!(" AND {ident} IS NOT NULL"));
+            }
+            order.push(format!("{ident} DESC NULLS LAST"));
+        }
+        order.push("row_position DESC, id DESC".into());
+        q.push(format!(" ORDER BY {} LIMIT 1", order.join(", ")));
+    } else if !group_exprs.is_empty() {
         q.push(" GROUP BY ");
         for (i, expr) in group_exprs.iter().enumerate() {
             if i > 0 {
@@ -1370,6 +1427,14 @@ async fn run_aggregate(
             .as_deref()
             .and_then(|id| id.parse().ok())
             .and_then(|id| schema.column(id).ok());
+        if last && let Some(col) = src_column {
+            if let Some(meta) = option_meta_for(col) {
+                option_meta.insert(col.id.to_string(), meta);
+            }
+            if col.kind == Kind::Link {
+                link_cols.push((0, col));
+            }
+        }
         result_cols.push(ResultColumn {
             key: format!("m{idx}"),
             label: m
@@ -1385,6 +1450,7 @@ async fn run_aggregate(
                     (MeasureOp::Avg, Some(c)) => format!("Avg of {}", c.name),
                     (MeasureOp::Min, Some(c)) => format!("Min of {}", c.name),
                     (MeasureOp::Max, Some(c)) => format!("Max of {}", c.name),
+                    (MeasureOp::Last, Some(c)) => format!("Last value of {}", c.name),
                     _ => m.op.as_str().into(),
                 }),
             kind: kind.clone(),
@@ -1400,7 +1466,20 @@ async fn run_aggregate(
 
     // Materialize rows with exact string values for counts/bigints/decimals/money.
     let mut rows_out: Vec<Vec<Value>> = Vec::with_capacity(raw_rows.len());
-    if has_time_bucket && dim_count == 1 {
+    if last {
+        let text = raw_rows
+            .first()
+            .map(|r| r.try_get::<Option<String>, _>(0))
+            .transpose()
+            .map_err(|e| DashboardError::from(Error::from(e)))?
+            .flatten();
+        let value = if result_cols[0].kind == "boolean" {
+            value_from_text(text, Kind::Boolean, false)
+        } else {
+            text.map(Value::String).unwrap_or(Value::Null)
+        };
+        rows_out.push(vec![value]);
+    } else if has_time_bucket && dim_count == 1 {
         let mut by_idx: HashMap<usize, Vec<Value>> = HashMap::new();
         for r in raw_rows {
             let idx_str: Option<String> = r.try_get(0).ok().flatten();
@@ -1470,7 +1549,7 @@ async fn run_aggregate(
     }
 
     // Apply sorting for non-time-bucket charts.
-    if panel.chart.group_limit().is_none() && !has_time_bucket && !rows_out.is_empty() {
+    if !last && panel.chart.group_limit().is_none() && !has_time_bucket && !rows_out.is_empty() {
         if let Some(sort) = panel.query.sort.first() {
             let col_idx = result_cols
                 .iter()
@@ -1597,6 +1676,7 @@ async fn run_aggregate(
         .collect();
 
     Ok(QueryResult {
+        kv: vec![],
         columns: result_cols,
         rows: rows_out,
         series,
@@ -1816,6 +1896,7 @@ async fn pivot_split_result(
     let link_labels = fetch_link_labels(tx, tenant, schema, &link_cols, &rows_out).await;
     let total_rows = rows_out.len() as i64;
     Ok(QueryResult {
+        kv: vec![],
         columns,
         rows: rows_out,
         series,

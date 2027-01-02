@@ -299,6 +299,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.DashboardService/ListDashboards"
         | "/wormation.v1.DashboardService/GetDashboard"
         | "/wormation.v1.DashboardService/QueryPanel"
+        | "/wormation.v1.DashboardService/QueryKvPanels"
         | "/wormation.v1.DashboardService/GetDashboardQueryResult" => scoped(Scope::DashboardsRead),
         "/wormation.v1.DashboardService/SaveDashboard"
         | "/wormation.v1.DashboardService/DuplicateDashboard"

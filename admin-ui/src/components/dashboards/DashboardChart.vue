@@ -15,13 +15,13 @@ import {
   resolveCategoryColor,
   resolveCategoryLabel,
   selectableBuckets,
-  statValue,
   type Panel,
   type QueryResult,
   type TimeRange,
 } from '@/lib/dashboards'
 
 import { groupedChartOption, plotWarning } from './groupedCharts'
+import { presentStat } from '@/lib/dashboardStat'
 
 echarts.use([
   BarChart, LineChart, PieChart, GaugeChart, FunnelChart, TreeChart, TreemapChart,
@@ -35,6 +35,20 @@ const props = defineProps<{
   allowZoom?: boolean
 }>()
 const emit = defineEmits<{ zoom: [range: TimeRange] }>()
+const now = ref(Date.now())
+const stat = computed(() => presentStat(props.panel, props.result, now.value))
+const colors = { green: 'bg-success', orange: 'bg-warning', red: 'bg-destructive', grey: 'bg-muted-foreground' }
+watch(() => props.panel.display.stat, (options, _, cleanup) => {
+  if (!options?.stale_seconds && options?.date_format !== 'relative') return
+  const tick = () => { if (!document.hidden) now.value = Date.now() }
+  tick()
+  const timer = setInterval(tick, 1000)
+  document.addEventListener('visibilitychange', tick)
+  cleanup(() => {
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', tick)
+  })
+}, { immediate: true })
 const bounds = computed(() => props.allowZoom ? selectableBuckets(props.result) : [])
 const selecting = ref(false)
 const first = ref(0)
@@ -42,14 +56,6 @@ const last = ref(0)
 const anchor = ref<number>()
 const horizontal = computed(() => props.panel.chart.kind === 'bar' && props.panel.chart.horizontal)
 const selectionStyle = ref<Record<string, string>>()
-const plotHeight = computed(() => {
-  const { panel, result } = props
-  if (panel.chart.kind === 'tree' || panel.chart.kind === 'funnel') {
-    return `${Math.max(112, result.rows.length * 22 + 32)}px`
-  }
-  return undefined
-})
-
 function updateHighlight() {
   if (!chart || !selecting.value) return
   const axis = horizontal.value ? { yAxisIndex: 0 } : { xAxisIndex: 0 }
@@ -104,22 +110,26 @@ watch(bounds, () => {
 })
 
 const container = ref<HTMLDivElement>()
+const plotBody = ref<HTMLDivElement>()
 let chart: echarts.ECharts | undefined
 let resizeObserver: ResizeObserver | undefined
 let themeObserver: MutationObserver | undefined
 
 const warning = computed(() =>
-  props.panel.chart.kind === 'pie'
+  props.result.kv?.[0]?.state === 'null' ? 'No value'
+    : props.result.kv?.[0]?.state === 'type_mismatch' ? 'Gauge requires a numeric value. Check the key and property.'
+    : props.result.kv?.[0]?.state === 'property_missing' ? 'Property missing'
+    : props.panel.chart.kind === 'pie'
   && props.result.rows.some((r) => {
     const val = Number(r[1])
     return Number.isFinite(val) && val < 0
   }) ? 'Negative values cannot be shown as a pie' : plotWarning(props.panel, props.result),
 )
 
-function buildOption(): echarts.EChartsCoreOption {
+function buildOption(compact: boolean): echarts.EChartsCoreOption {
   const theme = chartThemeTokens()
   const { panel, result } = props
-  const grouped = groupedChartOption(panel, result, theme)
+  const grouped = groupedChartOption(panel, result, theme, compact)
   if (grouped) return grouped
   const dimCol = result.columns[0]
   const seriesCols = result.columns.slice(1)
@@ -159,10 +169,10 @@ function buildOption(): echarts.EChartsCoreOption {
           `<div style="font-weight:600;margin-bottom:2px">${params.marker ?? ''}${escapeHtml(params.name ?? '')}</div>`
           + `<div style="font-variant-numeric:tabular-nums">${escapeHtml(params.data?.exact ?? '')} <span style="opacity:0.7">(${params.percent ?? 0}%)</span></div>`,
       },
-      legend: panel.display.show_legend
+      legend: !compact && panel.display.show_legend
         ? { bottom: 0, textStyle: { color: theme.muted, fontSize: 11 }, type: 'scroll', selectedMode: true, icon: 'circle', itemWidth: 8, itemHeight: 8 }
         : { show: false },
-      graphic: totalLabel
+      graphic: !compact && totalLabel
         ? [{
             type: 'text',
             left: 'center',
@@ -179,10 +189,11 @@ function buildOption(): echarts.EChartsCoreOption {
       series: [{
         type: 'pie',
         radius: panel.chart.donut ? ['50%', '76%'] : '74%',
-        center: ['50%', panel.display.show_legend ? '44%' : '50%'],
+        center: ['50%', !compact && panel.display.show_legend ? '44%' : '50%'],
         padAngle: panel.chart.donut ? 1.5 : 0,
         itemStyle: { borderRadius: panel.chart.donut ? 4 : 2 },
         label: {
+          show: !compact,
           color: theme.text,
           fontSize: 11,
           formatter: (p: { name?: string; percent?: number }) => `${p.name ?? ''} (${p.percent ?? 0}%)`,
@@ -202,7 +213,7 @@ function buildOption(): echarts.EChartsCoreOption {
   const showPoints = 'show_points' in panel.chart && panel.chart.show_points
   const connectGaps = 'connect_gaps' in panel.chart && panel.chart.connect_gaps
   const isArea = panel.chart.kind === 'area'
-  const useZoom = !isHorizontal && categories.length > 48
+  const useZoom = !compact && !isHorizontal && categories.length > 48
 
   const series = seriesCols.map((col, si) => {
     const meta = result.series?.[si]
@@ -254,6 +265,7 @@ function buildOption(): echarts.EChartsCoreOption {
   })
 
   const categoryAxis = {
+    show: !compact,
     type: 'category',
     data: categories,
     name: isHorizontal ? panel.display.y_axis_label : panel.display.x_axis_label,
@@ -271,6 +283,7 @@ function buildOption(): echarts.EChartsCoreOption {
     axisLine: { lineStyle: { color: theme.border } },
   }
   const valueAxis = {
+    show: !compact,
     type: 'value',
     name: isHorizontal ? panel.display.x_axis_label : panel.display.y_axis_label,
     nameTextStyle: { color: theme.muted, fontSize: 11 },
@@ -306,13 +319,13 @@ function buildOption(): echarts.EChartsCoreOption {
         return lines.join('')
       },
     },
-    legend: panel.display.show_legend && seriesCols.length > 1
+    legend: !compact && panel.display.show_legend && seriesCols.length > 1
       ? { bottom: useZoom ? 28 : 0, textStyle: { color: theme.muted, fontSize: 11 }, type: 'scroll', selectedMode: true, icon: 'circle', itemWidth: 8, itemHeight: 8 }
       : { show: false },
     dataZoom: useZoom
       ? [{ type: 'slider', height: 18, bottom: 4, borderColor: theme.border, textStyle: { color: theme.muted, fontSize: 10 } }]
       : undefined,
-    grid: {
+    grid: compact ? { top: 4, right: 4, bottom: 4, left: 4 } : {
       top: panel.display.y_axis_label && !isHorizontal ? 30 : 14,
       right: 16,
       bottom: bottomPad,
@@ -348,13 +361,19 @@ function escapeHtml(text: string): string {
     .replaceAll("'", '&#39;')
 }
 
+const compactPlot = ref(false)
+function isCompactPlot() {
+  const body = plotBody.value
+  return !!body && (body.clientWidth < 200 || body.clientHeight < 120)
+}
 function render() {
   if (!container.value || warning.value) return
   if (!chart) {
     chart = echarts.init(container.value, undefined, { renderer: 'svg' })
     chart.on('datazoom', updateHighlight)
   }
-  chart.setOption(buildOption(), { notMerge: true })
+  compactPlot.value = isCompactPlot()
+  chart.setOption(buildOption(compactPlot.value), { notMerge: true })
 }
 
 watch(container, (el) => {
@@ -366,9 +385,11 @@ watch(container, (el) => {
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
       chart?.resize()
+      if (isCompactPlot() !== compactPlot.value) render()
       updateHighlight()
     })
     resizeObserver.observe(el)
+    if (plotBody.value) resizeObserver.observe(plotBody.value)
   }
 }, { flush: 'post' })
 
@@ -395,25 +416,61 @@ onBeforeUnmount(() => {
 <template>
   <dl
     v-if="panel.chart.kind === 'stat'"
-    class="flex h-full flex-col items-center justify-center gap-2 overflow-auto px-3 text-center"
+    class="flex h-full flex-col items-center justify-center-safe gap-2 overflow-auto px-3 text-center text-card-foreground"
   >
-    <dt class="text-sm text-muted-foreground">
+    <dt
+      class="max-w-full break-all text-sm text-muted-foreground"
+      :title="result.columns[0]?.label"
+    >
       {{ result.columns[0]?.label }}
     </dt>
-    <dd class="max-w-full text-4xl font-semibold break-all tabular-nums">
-      {{ statValue(panel, result) }}
+    <dd
+      v-if="stat.json"
+      class="max-w-full text-left font-mono text-sm break-all whitespace-pre-wrap"
+    >
+      {{ stat.label }}
+    </dd>
+    <dd
+      v-else
+      class="stat-reading max-w-full text-4xl font-semibold break-all tabular-nums"
+    >
+      <span
+        v-if="stat.color"
+        aria-hidden="true"
+        class="mr-2 inline-block size-3 rounded-full ring-1 ring-foreground/30"
+        :class="colors[stat.color]"
+      />
+      {{ stat.label }}
+    </dd>
+    <dd
+      v-if="stat.detail"
+      class="max-w-full break-words text-sm"
+    >
+      {{ stat.detail }}
+    </dd>
+    <dd
+      v-if="stat.stale"
+      class="text-sm font-semibold"
+    >
+      Stale
     </dd>
   </dl>
   <div
     v-else-if="warning"
-    class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
+    class="flex h-full flex-col items-center justify-center-safe gap-2 overflow-auto text-center"
   >
     <AlertTriangle class="size-5 text-warning" />
     <p class="text-sm font-medium">
       {{ warning }}
     </p>
     <p
-      v-if="warning !== 'No data'"
+      v-if="result.kv"
+      class="max-w-full break-all text-xs text-muted-foreground"
+    >
+      {{ result.columns[0]?.label }}
+    </p>
+    <p
+      v-else-if="warning !== 'No data'"
       class="max-w-xs text-xs text-muted-foreground"
     >
       Switch this panel to a Bar chart or Table, or open View data to inspect exact values.
@@ -421,11 +478,14 @@ onBeforeUnmount(() => {
   </div>
   <div
     v-else
+    ref="plotBody"
     class="flex h-full flex-col overflow-auto"
   >
     <div
-      class="relative min-h-28 w-full flex-1 overflow-hidden"
-      :style="{ minHeight: plotHeight }"
+      class="plot relative w-full flex-1 overflow-hidden"
+      :style="panel.chart.kind === 'tree' || panel.chart.kind === 'funnel'
+        ? { '--plot-height': `${result.rows.length * 22 + 32}px` }
+        : undefined"
     >
       <div
         ref="container"
@@ -446,7 +506,7 @@ onBeforeUnmount(() => {
       />
     </div>
     <div
-      v-if="bounds.length"
+      v-if="bounds.length && !compactPlot"
       class="flex flex-wrap items-center justify-end gap-1 text-xs"
       @keydown.esc.stop="selecting = false"
     >
@@ -513,3 +573,24 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.plot { min-height: max(112px, var(--plot-height, 0px)); }
+
+@container panel (width < 200px) or (height < 120px) {
+  dl { gap: 2px; padding: 0; }
+  dt {
+    font-size: 11px;
+    line-height: 16px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+  .stat-reading {
+    font-size: clamp(14px, min(17cqw, 40cqh), 32px);
+    line-height: 1.15;
+  }
+  .plot { min-height: 56px; }
+}
+</style>

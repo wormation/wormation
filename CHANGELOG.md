@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Dashboards:** Show every KV Store type in Single value and Table panels,
+  and numeric readings in Gauges. Map values to status labels, color numeric bands and show
+  elapsed time or stale readings in Single value panels across all sources.
+  Choose **Last value** to show the latest matching row from an Internal Table
+  or connected database. Set a **Measure label** to name the reading above
+  a Single value. Resize any panel to one or two columns and use
+  **Compact** for an 80 px body. Hide the header on any panel. New Single
+  value panels start with the header hidden. Drag a panel onto its own row
+  or beside another panel without changing its width. Equal-height panels
+  in a shared row align even when some headers are hidden.
+  Upgrade readers before saving [version 5 dashboards](docs/modules/use-cases/pages/dashboards.adoc).
+
 ### Changed
 
 - **KV Store (breaking):** Manual runs, previews and triggered flows share

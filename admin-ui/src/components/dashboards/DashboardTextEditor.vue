@@ -60,6 +60,12 @@ const hasBody = computed(() => draft.value.text.trim().length > 0)
             </p>
           </div>
         </div>
+        <label class="flex items-center gap-2 text-sm">
+          <input
+            v-model="draft.hide_header"
+            type="checkbox"
+          > Hide panel header
+        </label>
         <div class="grid gap-4 md:grid-cols-2">
           <RichTextEditor
             v-model:text="draft.text"

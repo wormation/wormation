@@ -75,6 +75,14 @@ struct DashboardQueryPanelInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DashboardKvInput {
+    dashboard_id: String,
+    expected_revision: i32,
+    panel_ids: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DashboardPreviewPanelInput {
     dashboard_time_zone: Option<String>,
     panel: Value,
@@ -92,6 +100,7 @@ fn dashboard_permissions(
     principal: &wormation_auth::Principal,
 ) -> wormation_app::dashboards::PanelPermissions {
     wormation_app::dashboards::PanelPermissions {
+        kv_read: principal.allows(Scope::KvRead),
         tables_read: principal.allows(Scope::TablesRead),
         database_read: principal.role >= wormation_auth::Role::Operator
             && principal.allows(Scope::RunsRead),
@@ -100,16 +109,15 @@ fn dashboard_permissions(
     }
 }
 
-fn dashboard_outcome_output(outcome: wormation_app::dashboards::PanelQueryOutcome) -> Tool {
+fn dashboard_outcome(outcome: wormation_app::dashboards::PanelQueryOutcome) -> Value {
+    use wormation_app::dashboards::PanelQueryOutcome;
     match outcome {
-        wormation_app::dashboards::PanelQueryOutcome::Ready(result) => {
-            output(json!({ "status": "ready", "result": result }))
+        PanelQueryOutcome::Ready(result) => json!({ "status": "ready", "result": result }),
+        PanelQueryOutcome::Pending { query_id } => {
+            json!({ "status": "pending", "query_id": query_id })
         }
-        wormation_app::dashboards::PanelQueryOutcome::Pending { query_id } => {
-            output(json!({ "status": "pending", "query_id": query_id }))
-        }
-        wormation_app::dashboards::PanelQueryOutcome::Failed { kind, message } => {
-            output(json!({ "status": "failed", "error_kind": kind, "error_message": message }))
+        PanelQueryOutcome::Failed { kind, message } => {
+            json!({ "status": "failed", "error_kind": kind, "error_message": message })
         }
     }
 }
@@ -3465,15 +3473,18 @@ impl Mcp {
         let can_db =
             principal.role >= wormation_auth::Role::Operator && principal.allows(Scope::RunsRead);
         let has_db = record.definition.0.has_database_panels();
-        wormation_app::dashboards::redact_for_viewer(&mut record, can_db);
+        let kv = principal.allows(Scope::KvRead);
+        let kv_redacted = !kv && record.definition.0.has_kv_panels();
+        wormation_app::dashboards::redact_for_viewer(&mut record, can_db, kv);
         output(json!({
             "dashboard": record,
             "database_panels_redacted": has_db && !can_db,
+            "kv_panels_redacted": kv_redacted,
         }))
     }
 
     #[tool(
-        description = "Create or update a dashboard definition. Requires dashboards:write (and credentials:read for database panels). For static Markdown use version 4, e.g. {\"version\":4,\"panels\":[{\"id\":\"a1ef8da7-7454-484d-b3ec-eabaef77370e\",\"kind\":\"rich_text\",\"title\":\"Orders\",\"width\":12,\"height\":\"small\",\"text\":\"Only **paid orders** count.\"}]}. Use unique panel UUIDs. Text is visible to all dashboard readers (nonblank, up to 32768 UTF-8 bytes); omit secrets and data fields. Group by an expression with definition version 3 or later, for example hour of day: {\"kind\":\"expression\",\"expression\":\"{{ $json.created_at.formatDate(\\\"%H\\\") }}\",\"columns\":{\"created_at\":\"COLUMN_ID\"},\"label\":\"Hour of day\"}. columns maps each $json name to an Internal Table column ID or a database column name. Combine conditions with && || !.",
+        description = "Create or update a dashboard definition. Requires dashboards:write (and credentials:read for database panels). Version 5 adds KV (kv:read): {\"id\":\"a1ef8da7-7454-484d-b3ec-eabaef77370e\",\"title\":\"Orders\",\"source\":{\"kind\":\"kv_store\",\"selections\":[{\"key\":\"erp.sync\",\"path\":\"processed\"}]},\"chart\":{\"kind\":\"stat\"},\"query\":{}}. Use display.stat for mappings, thresholds and fallbacks. For static Markdown use version 4, e.g. {\"version\":4,\"panels\":[{\"id\":\"a1ef8da7-7454-484d-b3ec-eabaef77370e\",\"kind\":\"rich_text\",\"title\":\"Orders\",\"width\":12,\"height\":\"small\",\"text\":\"Only **paid orders** count.\"}]}. Use unique panel UUIDs. Text is visible to all dashboard readers (nonblank, up to 32768 UTF-8 bytes); omit secrets and data fields. Group by an expression with definition version 3 or later, for example hour of day: {\"kind\":\"expression\",\"expression\":\"{{ $json.created_at.formatDate(\\\"%H\\\") }}\",\"columns\":{\"created_at\":\"COLUMN_ID\"},\"label\":\"Hour of day\"}. columns maps each $json name to an Internal Table column ID or a database column name. Combine conditions with && || !.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn save_dashboard(
@@ -3500,6 +3511,7 @@ impl Mcp {
             input.description.as_deref().unwrap_or(""),
             &def,
             principal.allows(Scope::CredentialsRead),
+            principal.allows(Scope::KvRead),
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
@@ -3527,7 +3539,43 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Query one saved data panel. Read Rich Text directly with get_dashboard. Viewers can choose only the range, page and bypass_cache; they cannot modify the stored query.",
+        description = "Read 1–24 saved KV panels in order at one dashboard revision (dashboards:read and kv:read). Split batches over 1 MiB. To save a KV panel use version 5, source {\"kind\":\"kv_store\",\"selections\":[{\"key\":\"erp.sync\",\"path\":\"processed\"}]}, query {}, chart kind stat, gauge or table. Single value supports display.stat mappings and thresholds.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn query_dashboard_kv_panels(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardKvInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsRead)?;
+        let principal = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let ids = input
+            .panel_ids
+            .iter()
+            .map(|v| id(v))
+            .collect::<Result<Vec<_>, _>>()?;
+        let results = wormation_app::dashboards::query_kv_panels(
+            &self.pool,
+            tenant,
+            id(&input.dashboard_id)?,
+            input.expected_revision,
+            &ids,
+            &dashboard_permissions(principal),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        let outcomes = results
+            .into_iter()
+            .map(dashboard_outcome)
+            .collect::<Vec<_>>();
+        output(json!({"outcomes": outcomes}))
+    }
+
+    #[tool(
+        description = "Query one saved data panel. KV panels require kv:read and always return current values. Read Rich Text directly with get_dashboard. Viewers can choose only the range, page and bypass_cache; they cannot modify the stored query.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn query_dashboard_panel(
@@ -3559,11 +3607,11 @@ impl Mcp {
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
-        dashboard_outcome_output(outcome)
+        output(dashboard_outcome(outcome))
     }
 
     #[tool(
-        description = "Preview an unsaved data panel. Rich Text has no query. Requires dashboards:write (and credentials:read for database panels). Dimensions accept a column, a time_bucket or an expression, see save_dashboard. Use %u for day of week (1 is Monday) and %m for month of year.",
+        description = "Preview an unsaved data panel. Rich Text has no query. Requires dashboards:write, plus kv:read for KV Store or credentials:read for database panels. Version 5 supports widths 1 and 2, height compact or height_px 80–1000. For a relational stat use measures:[{op:'last',column:'VALUE'}] with time_column or sort:[{field:'TIME',direction:'desc'},{field:'ID',direction:'desc'}] in query. Internal Tables default to row order. Dimensions accept a column, a time_bucket or an expression, see save_dashboard. Use %u for day of week (1 is Monday) and %m for month of year.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_dashboard_panel(
@@ -3596,7 +3644,7 @@ impl Mcp {
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
-        dashboard_outcome_output(outcome)
+        output(dashboard_outcome(outcome))
     }
 
     #[tool(
@@ -3622,7 +3670,7 @@ impl Mcp {
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
-        dashboard_outcome_output(outcome)
+        output(dashboard_outcome(outcome))
     }
 
     #[tool(

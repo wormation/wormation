@@ -340,6 +340,17 @@ impl SqlBuilder {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match m.op {
+            MeasureOp::Last => {
+                let name = m.column.as_deref().unwrap_or_default();
+                let col = self.quote_col(name)?;
+                if let Some(path) = json_path {
+                    let (expr, segments) = self.json_extract_expr(&col, path)?;
+                    let label = json_path_label(name, &segments);
+                    Ok((expr, Some(format!("Last value of {label}"))))
+                } else {
+                    Ok((self.text_cast(&col), None))
+                }
+            }
             MeasureOp::CountRows => Ok((self.text_cast("COUNT(*)"), None)),
             MeasureOp::CountDistinct => {
                 let col_name = m.column.as_deref().unwrap_or_default();
@@ -393,6 +404,39 @@ impl SqlBuilder {
                 }
             }
         }
+    }
+
+    // Let the source compare native types and collations. Rank just the two
+    // leading rows so an ambiguous latest row cannot silently change on refresh.
+    fn last_sql(&self, value: &str, source: &str, order: &[String]) -> String {
+        let (top, limit) = if matches!(self.db, Database::Mssql) {
+            ("TOP (2) ", "")
+        } else {
+            ("", " LIMIT 2")
+        };
+        let keys = order
+            .iter()
+            .enumerate()
+            .map(|(i, col)| format!("{col} AS k{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        // PostgreSQL alone puts null tie-breakers first by default on DESC.
+        let desc = if matches!(self.db, Database::Postgres) {
+            "DESC NULLS LAST"
+        } else {
+            "DESC"
+        };
+        let by = (0..order.len())
+            .map(|i| format!("k{i} {desc}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "SELECT m00 FROM (
+                SELECT m00, RANK() OVER (ORDER BY {by}) AS row_rank FROM (
+                    SELECT {top}{value}, {keys} FROM {source} ORDER BY {by}{limit}
+                ) recent
+             ) ranked WHERE row_rank = 1"
+        )
     }
 
     /// Compile a server-computed CASE expression that maps a column value to its
@@ -925,18 +969,41 @@ pub async fn run_dashboard_query(
             .any(|d| d.kind == DimensionKind::TimeBucket);
 
         begin(&mut conn, is_mariadb).await?;
-        let columns = if has_expression || has_bucket || !not_filtered_by_time {
-            Columns::load(&mut conn, db, schema, table, &full_table, is_mariadb).await?
-        } else {
-            Columns {
-                db,
-                types: HashMap::new(),
-            }
-        };
+        // MIN/MAX preserve the source type. Older panels keep the original
+        // text casts and column metadata, including their cached results.
+        let typed_extreme = panel.display.stat.is_some()
+            && panel
+                .query
+                .measures
+                .iter()
+                .any(|m| matches!(m.op, MeasureOp::Min | MeasureOp::Max));
+        let last = panel.query.is_last();
+        let columns =
+            if has_expression || has_bucket || !not_filtered_by_time || typed_extreme || last {
+                Columns::load(&mut conn, db, schema, table, &full_table, is_mariadb).await?
+            } else {
+                Columns {
+                    db,
+                    types: HashMap::new(),
+                }
+            };
         // An unknown column fails in the query itself.
         let time_type = |name: &str| columns.get(name).unwrap_or(ColumnType::Instant);
 
         let mut where_parts = Vec::new();
+        let mut last_order = Vec::new();
+        if last {
+            for name in panel.query.last_order() {
+                last_order.push(builder.quote_col(name)?);
+            }
+            let first = last_order.first().ok_or_else(|| {
+                DashboardQueryError::new(
+                    PanelErrorKind::InvalidQuery,
+                    "Choose an order column for Last value",
+                )
+            })?;
+            where_parts.push(format!("{first} IS NOT NULL"));
+        }
         if let (Some(tc), Some(r)) = (time_col, range) {
             let quoted_tc = builder.quote_col(tc)?;
             let kind = time_type(tc);
@@ -1304,6 +1371,42 @@ pub async fn run_dashboard_query(
             for (i, (m, (expr, auto_label))) in
                 panel.query.measures.iter().zip(measures).enumerate()
             {
+                let mut kind = "decimal";
+                let mut expr = expr;
+                if typed_extreme || last {
+                    let name = m.column.as_deref().unwrap_or_default();
+                    let ty = columns.get(name);
+                    kind = if m.json_path.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+                        "text"
+                    } else {
+                        match ty {
+                            Some(ColumnType::Number) => "decimal",
+                            Some(ColumnType::Instant) => "timestamp",
+                            Some(ColumnType::Local) => "datetime",
+                            Some(ColumnType::Date) => "date",
+                            Some(ColumnType::Bool) => "boolean",
+                            _ => "text",
+                        }
+                    };
+                    if matches!(kind, "timestamp" | "datetime" | "date") {
+                        let col = builder.quote_col(name)?;
+                        let aggregate = match m.op {
+                            MeasureOp::Min => format!("MIN({col})"),
+                            MeasureOp::Max => format!("MAX({col})"),
+                            _ => col,
+                        };
+                        expr = match db {
+                            Database::Mssql => format!("CONVERT(NVARCHAR(48), {aggregate}, 126)"),
+                            Database::Postgres => format!("to_json({aggregate}) #>> '{{}}'"),
+                            // SQLx starts MySQL sessions in UTC. TIMESTAMP is
+                            // an instant, unlike a local DATETIME column.
+                            _ if kind == "timestamp" => {
+                                format!("DATE_FORMAT({aggregate}, '%Y-%m-%dT%H:%i:%s.%fZ')")
+                            }
+                            _ => expr,
+                        };
+                    }
+                }
                 select_parts.push(format!("{expr} AS m{i:02}"));
                 if split_col.is_none() {
                     cols.push(ResultColumn {
@@ -1315,7 +1418,7 @@ pub async fn run_dashboard_query(
                             .map(str::to_owned)
                             .or(auto_label)
                             .unwrap_or_else(|| m.display_label()),
-                        kind: "decimal".into(),
+                        kind: kind.into(),
                         role: ResultColumnRole::Measure,
                         source_column: m.column.clone(),
                         currency: None,
@@ -1374,12 +1477,35 @@ pub async fn run_dashboard_query(
                     outer.join(", ")
                 );
             }
-            let sql = format!(
-                "SELECT {} FROM {source}{group_sql}",
-                select_parts.join(", ")
-            );
+            let sql = if last {
+                builder.last_sql(&select_parts[0], &source, &last_order)
+            } else {
+                format!(
+                    "SELECT {} FROM {source}{group_sql}",
+                    select_parts.join(", ")
+                )
+            };
             builder.order_params(where_count);
             let mut raw = execute_rows(&mut conn, db, &sql, &builder.params, is_mariadb).await?;
+            if last {
+                if raw.len() > 1 {
+                    return Err(DashboardQueryError::new(
+                        PanelErrorKind::InvalidQuery,
+                        "Several rows tie for Last value. Choose a unique tie-breaker.",
+                    ));
+                }
+                if raw.is_empty() {
+                    raw.push(vec![Value::Null]);
+                } else if cols[0].kind == "boolean"
+                    && let Some(s) = raw[0][0].as_str()
+                {
+                    raw[0][0] = match s {
+                        "1" | "true" | "t" => Value::Bool(true),
+                        "0" | "false" | "f" => Value::Bool(false),
+                        _ => Value::String(s.to_owned()),
+                    };
+                }
+            }
             for row in &mut raw {
                 for (cell, compiled) in row.iter_mut().zip(&expressions) {
                     if let Some(compiled) = compiled {
@@ -1609,6 +1735,7 @@ pub async fn run_dashboard_query(
         };
 
         let result = QueryResult {
+            kv: vec![],
             bucket_bounds,
             columns: result_cols,
             rows: rows_out,
@@ -1619,7 +1746,11 @@ pub async fn run_dashboard_query(
                 range.cloned()
             },
             bucket: resolved_bucket,
-            time_zone: tz_name.to_owned(),
+            time_zone: if panel.display.stat.is_some() || last {
+                effective_time_zone.to_owned()
+            } else {
+                tz_name.to_owned()
+            },
             not_filtered_by_time,
             total_rows,
             has_more,

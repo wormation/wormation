@@ -46,6 +46,39 @@ pub struct Entry {
     pub value: Value,
 }
 
+/// Read dashboard selections at one MVCC snapshot and database timestamp.
+/// The application bounds the input to 24 panels of at most 50 selections.
+pub async fn dashboard_entries(
+    pool: &PgPool,
+    tenant: Uuid,
+    keys: BTreeSet<&str>,
+) -> crate::Result<(DateTime<Utc>, BTreeMap<String, Entry>)> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let observed: DateTime<Utc> = sqlx::query_scalar("SELECT statement_timestamp()")
+        .fetch_one(&mut *tx)
+        .await?;
+    let mut entries = BTreeMap::new();
+    for chunk in keys
+        .into_iter()
+        .collect::<Vec<_>>()
+        .chunks(wormation_dashboards::kv::MAX_SELECTIONS)
+    {
+        let rows: Vec<Entry> = sqlx::query_as(
+            "SELECT key,COALESCE(temporal_kind,jsonb_typeof(value)) AS kind,bytes,writer,updated_at,expires_at,revision,value
+             FROM kv_entries WHERE tenant_id=$1 AND key=ANY($2)
+             AND (expires_at IS NULL OR expires_at>$3)")
+            .bind(tenant).bind(chunk).bind(observed).fetch_all(&mut *tx).await?;
+        for row in rows {
+            entries.insert(row.metadata.key.clone(), row);
+        }
+    }
+    tx.commit().await?;
+    Ok((observed, entries))
+}
+
 pub async fn list(
     pool: &PgPool,
     tenant: Uuid,

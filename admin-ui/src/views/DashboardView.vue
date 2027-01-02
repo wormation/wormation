@@ -5,7 +5,7 @@ import {
   ArrowRight,
   Clock,
   Copy,
-  GripVertical,
+  EyeOff,
   HelpCircle,
   Loader2,
   Maximize2,
@@ -20,11 +20,15 @@ import {
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { expiryDelay, parseKvResult } from '@/lib/dashboardStat'
 
 import { dashboardClient, errorMessage } from '@/api/client'
 import { supportsDefinition } from '@/components/dashboards/chartTypes'
 import DashboardChart from '@/components/dashboards/DashboardChart.vue'
+import DashboardGrid from '@/components/dashboards/DashboardGrid.vue'
 import DashboardPanelEditor from '@/components/dashboards/DashboardPanelEditor.vue'
+import DashboardPanelHeader from '@/components/dashboards/DashboardPanelHeader.vue'
 import DashboardPanelPicker from '@/components/dashboards/DashboardPanelPicker.vue'
 import DashboardTextEditor from '@/components/dashboards/DashboardTextEditor.vue'
 import DashboardTable from '@/components/dashboards/DashboardTable.vue'
@@ -49,7 +53,6 @@ import {
   snapPanelWidth,
   TIME_RANGE_PRESETS,
   WIDTH_OPTIONS,
-  widthSpanClass,
   type DashboardDefinition,
   type DashboardPanel,
   type Panel,
@@ -60,6 +63,7 @@ import {
   type TimeRangePreset,
 } from '@/lib/dashboards'
 import { definitionVersion } from '@/lib/dashboardExpressions'
+import { aloneOnRow, dropPanel, type PanelDrop } from '@/lib/dashboardLayout'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ id: string }>()
@@ -72,6 +76,7 @@ const loading = ref(true)
 const name = ref('')
 const description = ref('')
 const revision = ref(1)
+const partial = ref(false)
 const definition = ref<DashboardDefinition>({
   version: 1,
   default_range: { kind: 'last_7d' },
@@ -103,6 +108,7 @@ function updateEndpoint(endpoint: 'start' | 'end', value: string | number) {
 const refreshSeconds = ref<number>(0)
 
 interface PanelState {
+  expires?: number
   loading: boolean
   result?: QueryResult
   errorKind?: string
@@ -120,8 +126,6 @@ const viewDataPanel = ref<Panel>()
 const viewDataState = computed(() => viewDataPanel.value && panelStates[viewDataPanel.value.id])
 const viewDataResult = computed(() => viewDataState.value?.result)
 const expandedPanel = ref<DashboardPanel>()
-const draggingId = ref<string>()
-const gridRef = ref<HTMLElement>()
 const resizing = ref<{
   panelId: string
   axis: 'x' | 'y' | 'xy'
@@ -153,7 +157,11 @@ let loadId = 0
 const loadError = ref('')
 
 function clearPanels() {
+  clearTimeout(expiryTimer)
   pendingEdits.clear()
+  conflictOpen.value = settingsOpen.value = false
+  saving.value = false
+  savedSnapshot.value = ''
   pickerOpen.value = false
   editingPanel.value = undefined
   for (const controller of requests.values()) controller.abort()
@@ -192,7 +200,8 @@ async function loadDashboard() {
     activeRange.value = rangeFromQuery(route.query, definition.value.default_range)
     const refQuery = Number(route.query.refresh ?? 0)
     refreshSeconds.value = REFRESH_OPTIONS.some((o) => o.value === refQuery) ? refQuery : 0
-    editMode.value = route.query.edit === '1' && auth.editor
+    partial.value = d.kvPanelsRedacted || d.databasePanelsRedacted
+    editMode.value = route.query.edit === '1' && auth.editor && !partial.value
     void refreshAll()
   } catch (err) {
     if (id === loadId) loadError.value = errorMessage(err)
@@ -213,6 +222,7 @@ function syncUrl(push = false) {
 }
 
 async function runPanel(panel: Panel, bypassCache: boolean, replace = false) {
+  if (panel.source.kind === 'kv_store') return runKv([panel])
   if (pendingEdits.has(panel.id)) return
   const previous = requests.get(panel.id)
   if (previous && !replace) return
@@ -291,15 +301,150 @@ async function pollPanel(state: PanelState, queryId: string, signal: AbortSignal
   state.errorMessage = 'Query took too long; please retry.'
 }
 
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
+function scheduleExpiry() {
+  clearTimeout(expiryTimer)
+  let next = Infinity
+  for (const state of Object.values(panelStates)) {
+    if (state.expires === undefined) continue
+    // Keep invalidating later deadlines while a previous recheck is pending.
+    if (!state.result && (document.hidden || requests.has('kv'))) continue
+    next = Math.min(next, state.expires)
+  }
+  if (Number.isFinite(next)) expiryTimer = setTimeout(expireReadings, Math.min(2147483647, Math.max(0, next - Date.now())))
+}
+
+function expireReadings() {
+  const due = dataPanels.value.filter(panel => {
+    const state = panelStates[panel.id]
+    if (state?.expires === undefined || state.expires > Date.now()) return false
+    state.result = undefined
+    return true
+  })
+  if (due.length && !document.hidden && !requests.has('kv')) void runKv(due)
+  scheduleExpiry()
+}
+
+function denyKvAccess(message: string) {
+  // KV read permission applies to the whole tenant, even when only one
+  // heartbeat was due. Discard exports and rules for all KV panels.
+  partial.value = true
+  editMode.value = false
+  savedSnapshot.value = ''
+  editingPanel.value = undefined
+  pickerOpen.value = conflictOpen.value = settingsOpen.value = false
+  for (const panel of dataPanels.value) {
+    if (panel.source.kind !== 'kv_store') continue
+    panel.source.selections = []
+    panel.description = ''
+    panel.display = { x_axis_label: '', y_axis_label: '', unit: '', show_legend: false }
+    panelStates[panel.id] = { loading: false, page: 0, errorKind: 'missing_permission', errorMessage: message }
+  }
+}
+
+async function runKv(panels: Panel[], replace = false) {
+  const previous = requests.get('kv')
+  if (previous && !replace) return
+  previous?.abort()
+  requests.delete('kv')
+  const selected = panels.flatMap(panel => {
+    if (pendingEdits.has(panel.id) || panel.source.kind !== 'kv_store') return []
+    if (panel.source.selections.length) return [{ id: panel.id, count: panel.source.selections.length }]
+    panelStates[panel.id] = { loading: false, page: 0, errorKind: 'missing_permission', errorMessage: 'KV Store read access required.' }
+    return []
+  })
+  if (!selected.length) {
+    scheduleExpiry()
+    return
+  }
+  const controller = new AbortController()
+  requests.set('kv', controller)
+  const { signal } = controller
+  const items = selected.map(({ id, count }) => {
+    const state = panelStates[id] ??= { loading: false, page: 0 }
+    state.loading = true
+    state.errorMessage = state.errorKind = undefined
+    return { id, count, state: panelStates[id] }
+  })
+  let denied = false
+  async function fetchBatch(batch: typeof items): Promise<void> {
+    if (signal.aborted || denied) return
+    const start = Date.now()
+    try {
+      const { outcomes } = await dashboardClient.queryKvPanels({
+        dashboardId: props.id, expectedRevision: revision.value, panelIds: batch.map(item => item.id),
+      }, { signal })
+      if (signal.aborted) return
+      batch.forEach(({ state, count }, i) => {
+        if (!state) return
+        const outcome = outcomes[i]
+        state.result = undefined
+        state.expires = undefined
+        if (outcome?.status === PanelQueryStatus.READY) {
+          try {
+            const value = parseKvResult(outcome.resultJson, count)
+            const delay = expiryDelay(value, Date.now() - start)
+            if (delay !== undefined) state.expires = Date.now() + delay
+            if (delay !== 0) state.result = value
+          } catch {
+            state.errorKind = 'unavailable'
+            state.errorMessage = 'Invalid KV panel response.'
+          }
+        } else {
+          state.errorKind = outcome?.errorKind || 'unavailable'
+          state.errorMessage = outcome?.errorMessage || 'KV read failed.'
+        }
+      })
+      scheduleExpiry()
+    } catch (e) {
+      if (signal.aborted) return
+      if (e instanceof ConnectError && e.code === Code.ResourceExhausted && batch.length > 1) {
+        const mid = Math.floor(batch.length / 2)
+        await fetchBatch(batch.slice(0, mid))
+        await fetchBatch(batch.slice(mid))
+        return
+      }
+      if (e instanceof ConnectError && (e.code === Code.PermissionDenied || e.code === Code.Unauthenticated)) {
+        denied = true
+        denyKvAccess(errorMessage(e))
+        return
+      }
+      for (const { state } of batch) {
+        if (!state) continue
+        state.result = undefined
+        state.expires = undefined
+        state.errorKind = e instanceof ConnectError && e.code === Code.ResourceExhausted ? 'limit_exceeded' : 'unavailable'
+        state.errorMessage = errorMessage(e)
+      }
+    }
+  }
+  if (available) available--
+  else await new Promise<void>(resolve => waiting.push(resolve))
+  try {
+    await fetchBatch(items)
+  } finally {
+    if (!signal.aborted) {
+      requests.delete('kv')
+      for (const { state } of items) if (state) state.loading = false
+      scheduleExpiry()
+    }
+    const next = waiting.shift()
+    if (next) next()
+    else available++
+  }
+}
+
 async function refreshAll(reason: 'load' | 'manual' | 'range' | 'saved' = 'load') {
   if (reason === 'saved') pendingEdits.clear()
   const replace = reason === 'range' || reason === 'saved'
   const panels = dataPanels.value.filter((panel) => reason !== 'range' || panel.query.time_column)
-  await Promise.all(panels.map((panel) => {
+  const batch = panels.filter(p => p.source.kind === 'kv_store')
+  const otherReads = panels.filter(p => p.source.kind !== 'kv_store').map((panel) => {
     const state = panelStates[panel.id]
     if (state && replace) state.page = 0
     return runPanel(panel, reason === 'manual', replace)
-  }))
+  })
+  await Promise.all([runKv(batch, reason === 'saved'), ...otherReads])
   if (!anyLoading.value) lastRefreshed.value = new Date()
 }
 
@@ -409,26 +554,33 @@ function removePanel(id: string) {
   definition.value.panels = definition.value.panels.filter((p) => p.id !== id)
 }
 
-function movePanel(id: string, delta: number) {
-  const list = [...definition.value.panels]
-  const idx = list.findIndex((p) => p.id === id)
-  const target = idx + delta
-  if (idx < 0 || target < 0 || target >= list.length) return
-  const [moved] = list.splice(idx, 1)
-  list.splice(target, 0, moved!)
-  definition.value.panels = list
+function movePanel(from: number, to: number) {
+  const list = definition.value.panels
+  const moved = list[from]
+  const target = list[to]
+  if (!editMode.value || !moved || !target) return
+  if (!aloneOnRow(list, from)) {
+    if (target.row_id) moved.row_id = target.row_id
+    else delete moved.row_id
+  }
+  list.splice(from, 1)
+  list.splice(to, 0, moved)
 }
 
-function onDrop(targetId: string) {
-  if (!draggingId.value || draggingId.value === targetId) return
-  const list = [...definition.value.panels]
-  const from = list.findIndex((p) => p.id === draggingId.value)
-  const to = list.findIndex((p) => p.id === targetId)
-  if (from < 0 || to < 0) return
-  const [moved] = list.splice(from, 1)
-  list.splice(to, 0, moved!)
-  definition.value.panels = list
-  draggingId.value = undefined
+function toggleRow(panel: DashboardPanel, idx: number) {
+  if (aloneOnRow(definition.value.panels, idx)) delete panel.row_id
+  else panel.row_id = crypto.randomUUID()
+}
+
+function onPanelDrop(from: number, drop: PanelDrop) {
+  const panels = definition.value.panels
+  const moved = panels[from]
+  const target = panels[drop.index]
+  if (!editMode.value || !moved) return
+  if (drop.kind === 'beside' && target && moved.width + target.width > 12) {
+    toast.info('These panels wrap. Reduce their combined width to 12 columns or fewer to show them side by side.')
+  }
+  dropPanel(panels, from, drop)
 }
 
 function setWidth(panel: DashboardPanel, width: PanelWidth) {
@@ -443,7 +595,9 @@ function setHeight(panel: DashboardPanel, height: PanelHeight) {
 function startResize(event: PointerEvent, panel: DashboardPanel, axis: 'x' | 'y' | 'xy') {
   event.preventDefault()
   event.stopPropagation()
-  const gridWidth = gridRef.value?.getBoundingClientRect().width || 1200
+  const grid = event.currentTarget instanceof Element && event.currentTarget.closest('.dashboard-grid')
+  if (!grid) return
+  const gridWidth = grid.getBoundingClientRect().width
   resizing.value = {
     panelId: panel.id,
     axis,
@@ -455,6 +609,7 @@ function startResize(event: PointerEvent, panel: DashboardPanel, axis: 'x' | 'y'
   }
   window.addEventListener('pointermove', onResizeMove)
   window.addEventListener('pointerup', stopResize)
+  window.addEventListener('pointercancel', stopResize)
 }
 
 function onResizeMove(event: PointerEvent) {
@@ -477,6 +632,7 @@ function stopResize() {
   resizing.value = undefined
   window.removeEventListener('pointermove', onResizeMove)
   window.removeEventListener('pointerup', stopResize)
+  window.removeEventListener('pointercancel', stopResize)
 }
 
 function definitionForSave() {
@@ -485,6 +641,7 @@ function definitionForSave() {
 }
 
 async function saveDashboard() {
+  const id = loadId
   saving.value = true
   try {
     const saved = definitionForSave()
@@ -495,6 +652,7 @@ async function saveDashboard() {
       description: description.value,
       definitionJson: JSON.stringify(saved),
     })
+    if (id !== loadId || partial.value) return
     if (res.dashboard) {
       revision.value = res.dashboard.revision
       definition.value.version = saved.version
@@ -505,6 +663,7 @@ async function saveDashboard() {
       await refreshAll('saved')
     }
   } catch (err) {
+    if (id !== loadId || partial.value) return
     const message = errorMessage(err)
     if (message.includes('modified by someone else')) {
       conflictOpen.value = true
@@ -512,11 +671,12 @@ async function saveDashboard() {
       toast.error(message)
     }
   } finally {
-    saving.value = false
+    if (id === loadId) saving.value = false
   }
 }
 
 async function saveAsCopy() {
+  const id = loadId
   saving.value = true
   try {
     const copy = definitionForSave()
@@ -526,15 +686,16 @@ async function saveAsCopy() {
       description: description.value,
       definitionJson: JSON.stringify(copy),
     })
+    if (id !== loadId || partial.value) return
     conflictOpen.value = false
     if (res.dashboard) {
       editMode.value = false
       await router.push({ name: 'dashboard', params: { id: res.dashboard.id } })
     }
   } catch (err) {
-    toast.error(errorMessage(err))
+    if (id === loadId) toast.error(errorMessage(err))
   } finally {
-    saving.value = false
+    if (id === loadId) saving.value = false
   }
 }
 
@@ -580,6 +741,7 @@ onBeforeRouteLeave(() => {
 })
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', expireReadings)
   window.addEventListener('beforeunload', handleBeforeUnload)
   void loadDashboard()
 })
@@ -588,7 +750,18 @@ watch(() => props.id, () => {
   void loadDashboard()
 })
 
+watch([() => auth.user?.id, () => auth.user?.tenantId, () => auth.tenantContextStale], () => {
+  loadId++
+  clearPanels()
+  loading.value = false
+  name.value = description.value = ''
+  definition.value.panels = []
+  editMode.value = false
+  loadError.value = 'Session changed. Reload the dashboard.'
+})
+
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', expireReadings)
   loadId++
   clearPanels()
   window.removeEventListener('beforeunload', handleBeforeUnload)
@@ -738,7 +911,7 @@ onBeforeUnmount(() => {
             </Button>
           </template>
           <Button
-            v-else-if="auth.editor"
+            v-else-if="auth.editor && !partial"
             size="sm"
             variant="outline"
             class="gap-1.5"
@@ -790,149 +963,92 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <div
+    <DashboardGrid
       v-else
-      ref="gridRef"
-      class="grid grid-cols-12 gap-4"
+      v-slot="{ panel, idx, alone }"
+      :panels="definition.panels"
+      :editing="editMode"
+      :resizing-id="resizing?.panelId"
+      @move="onPanelDrop"
     >
-      <article
-        v-for="(panel, idx) in definition.panels"
-        :key="panel.id"
-        class="relative flex min-w-0 flex-col rounded-xl border bg-card"
-        :class="[
-          widthSpanClass(panel.width),
-          editMode ? 'border-dashed ring-1 ring-border/40' : '',
-          resizing?.panelId === panel.id ? 'select-none ring-2 ring-primary/60' : '',
-        ]"
-        :draggable="editMode && !resizing"
-        @dragstart="draggingId = panel.id"
-        @dragover.prevent
-        @drop="onDrop(panel.id)"
+      <DashboardPanelHeader
+        :panel="panel"
+        :editing="editMode"
+        :has-actions="panel.kind === 'rich_text' || !!panelStates[panel.id]?.result"
+        :unfiltered="panelStates[panel.id]?.result?.not_filtered_by_time"
+        :updating="panelStates[panel.id]?.loading && !!panelStates[panel.id]?.result"
+        @edit="openEditPanel(panel)"
       >
-        <div class="flex flex-col gap-2 border-b px-3.5 py-2.5">
-          <div class="flex items-start justify-between gap-2">
-            <div class="flex min-w-0 items-start gap-1.5">
-              <GripVertical
-                v-if="editMode"
-                class="mt-0.5 size-4 shrink-0 cursor-grab text-muted-foreground"
-              />
-              <div class="min-w-0">
-                <h2 class="truncate text-sm font-semibold">
-                  {{ panel.title }}
-                </h2>
-                <p
-                  v-if="panel.description"
-                  class="truncate text-xs text-muted-foreground"
-                >
-                  {{ panel.description }}
-                </p>
-              </div>
-            </div>
-
-            <div class="flex shrink-0 items-center gap-1">
-              <span
-                v-if="panelStates[panel.id]?.result?.not_filtered_by_time"
-                class="hidden rounded-full border px-2 py-0.5 text-[10px] text-muted-foreground sm:inline-block"
-              >
-                Not filtered by time
-              </span>
-              <span
-                v-if="panelStates[panel.id]?.loading && panelStates[panel.id]?.result"
-                class="inline-flex items-center gap-1 text-[10px] text-muted-foreground"
-              >
-                <Loader2 class="size-3 animate-spin" /> Updating
-              </span>
-              <template v-if="editMode">
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  class="size-7"
-                  :disabled="idx === 0"
-                  aria-label="Move panel earlier"
-                  @click="movePanel(panel.id, -1)"
-                >
-                  <ArrowLeft class="size-3.5" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  class="size-7"
-                  :disabled="idx === definition.panels.length - 1"
-                  aria-label="Move panel later"
-                  @click="movePanel(panel.id, 1)"
-                >
-                  <ArrowRight class="size-3.5" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  class="size-7"
-                  title="Edit panel"
-                  aria-label="Edit panel"
-                  @click="openEditPanel(panel)"
-                >
-                  <Pencil class="size-3.5" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  class="size-7"
-                  title="Duplicate panel"
-                  aria-label="Duplicate panel"
-                  :disabled="definition.panels.length >= 24"
-                  @click="duplicatePanel(panel)"
-                >
-                  <Copy class="size-3.5" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  class="size-7 text-destructive"
-                  title="Remove panel"
-                  aria-label="Remove panel"
-                  @click="removePanel(panel.id)"
-                >
-                  <Trash2 class="size-3.5" />
-                </Button>
-              </template>
-              <template v-else-if="panel.kind === 'rich_text' || panelStates[panel.id]?.result">
-                <Button
-                  v-if="panel.kind !== 'rich_text'"
-                  size="icon"
-                  variant="ghost"
-                  class="size-7"
-                  title="View data"
-                  aria-label="View data"
-                  @click="openViewData(panel)"
-                >
-                  <Table2 class="size-3.5" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  class="size-7"
-                  title="Expand panel"
-                  aria-label="Expand panel"
-                  @click="expandedPanel = panel"
-                >
-                  <Maximize2 class="size-3.5" />
-                </Button>
-              </template>
-            </div>
-          </div>
-
-          <p
-            v-if="editMode && panel.kind !== 'rich_text' && panel.query.dimensions.some((d) => d.expression)"
-            class="truncate font-mono text-[11px] text-muted-foreground"
-            :title="panel.query.dimensions.map((d) => d.expression).filter(Boolean).join('\n')"
+        <template #actions>
+          <Button
+            size="icon"
+            variant="ghost"
+            class="size-7"
+            :disabled="idx === 0"
+            aria-label="Move panel earlier"
+            @click="movePanel(idx, idx - 1)"
           >
-            Grouped by {{ panel.query.dimensions.map((d) => d.expression).filter(Boolean).join(', ') }}
-          </p>
-
-          <div
-            v-if="editMode"
-            class="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+            <ArrowLeft class="size-3.5" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            class="size-7"
+            :disabled="idx === definition.panels.length - 1"
+            aria-label="Move panel later"
+            @click="movePanel(idx, idx + 1)"
           >
+            <ArrowRight class="size-3.5" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            class="size-7"
+            title="Duplicate panel"
+            aria-label="Duplicate panel"
+            :disabled="definition.panels.length >= 24"
+            @click="duplicatePanel(panel)"
+          >
+            <Copy class="size-3.5" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            class="size-7 text-destructive"
+            title="Remove panel"
+            aria-label="Remove panel"
+            @click="removePanel(panel.id)"
+          >
+            <Trash2 class="size-3.5" />
+          </Button>
+        </template>
+        <template #default>
+          <template v-if="panel.kind === 'rich_text' || panelStates[panel.id]?.result">
+            <Button
+              v-if="panel.kind !== 'rich_text'"
+              size="icon"
+              variant="ghost"
+              class="size-7"
+              title="View data"
+              aria-label="View data"
+              @click="openViewData(panel)"
+            >
+              <Table2 class="size-3.5" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              class="size-7"
+              title="Expand panel"
+              aria-label="Expand panel"
+              @click="expandedPanel = panel"
+            >
+              <Maximize2 class="size-3.5" />
+            </Button>
+          </template>
+        </template>
+        <template #size>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div class="flex items-center gap-1.5">
               <span class="text-muted-foreground">Width</span>
               <div class="inline-flex overflow-hidden rounded border">
@@ -942,6 +1058,8 @@ onBeforeUnmount(() => {
                   type="button"
                   class="border-l px-2 py-0.5 tabular-nums transition-colors first:border-0"
                   :class="panel.width === w ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'"
+                  :aria-pressed="panel.width === w"
+                  :title="`${w} / 12 columns`"
                   @click="setWidth(panel, w)"
                 >
                   {{ w }}
@@ -958,6 +1076,8 @@ onBeforeUnmount(() => {
                   class="border-l px-2 py-0.5 transition-colors first:border-0"
                   :class="!panel.height_px && panel.height === h.value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'"
                   :title="`${h.label} (${h.px}px)`"
+                  :aria-label="`${h.label} (${h.px}px)`"
+                  :aria-pressed="!panel.height_px && panel.height === h.value"
                   @click="setHeight(panel, h.value)"
                 >
                   {{ h.label[0] }}
@@ -967,123 +1087,147 @@ onBeforeUnmount(() => {
                 class="tabular-nums text-muted-foreground"
                 title="Drag the bottom or corner edge to resize"
               >{{ panelBodyHeightPx(panel) }}px</span>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                class="size-6"
+                :class="panel.hide_header ? 'bg-accent text-primary-text' : 'text-muted-foreground'"
+                :aria-pressed="!!panel.hide_header"
+                aria-label="Hide panel header"
+                :title="panel.hide_header ? 'Show panel header' : 'Hide panel header'"
+                @click="panel.hide_header = !panel.hide_header"
+              >
+                <EyeOff class="size-3.5" />
+              </Button>
             </div>
-          </div>
-        </div>
-
-        <div
-          class="relative w-full shrink-0 overflow-hidden p-2"
-          :style="{ height: `${panelBodyHeightPx(panel)}px` }"
-        >
-          <RichTextBody
-            v-if="panel.kind === 'rich_text'"
-            :text="panel.text"
-            :aria-label="panel.title"
-            role="region"
-            tabindex="0"
-            class="h-full overflow-auto px-1.5 py-1 text-sm leading-relaxed select-text"
-          />
-          <div
-            v-else-if="editMode && !panelStates[panel.id]"
-            class="flex h-full items-center justify-center text-sm text-muted-foreground"
-          >
-            Save the dashboard to load this panel.
-          </div>
-          <div
-            v-else-if="panelStates[panel.id]?.errorMessage && !panelStates[panel.id]?.loading"
-            class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
-          >
-            <AlertTriangle class="size-5 text-destructive" />
-            <p class="text-sm font-medium">
-              {{ errorSummary(panelStates[panel.id]?.errorKind).title }}
-            </p>
-            <p class="max-w-xs text-xs text-muted-foreground">
-              {{ panelStates[panel.id]?.errorMessage || errorSummary(panelStates[panel.id]?.errorKind).hint }}
-            </p>
-            <Button
-              v-if="panelStates[panel.id]?.errorKind !== 'missing_permission'"
-              size="sm"
-              variant="outline"
-              @click="runPanel(panel, true)"
+            <button
+              type="button"
+              class="rounded border px-2 py-0.5 font-medium"
+              :class="alone ? 'border-primary bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'"
+              :aria-pressed="alone"
+              :title="alone ? 'Allow panels to share this row' : 'Keep this panel on its own row'"
+              @click="toggleRow(panel, idx)"
             >
-              Retry
-            </Button>
+              Own row
+            </button>
           </div>
-          <div
-            v-else-if="panelStates[panel.id]?.loading && !panelStates[panel.id]?.result"
-            class="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"
-          >
-            <Loader2 class="size-4 animate-spin" /> Loading…
-          </div>
-          <div
-            v-else-if="!panelStates[panel.id]?.result?.rows?.length"
-            class="flex h-full items-center justify-center text-sm text-muted-foreground"
-          >
-            No data for this time range.
-          </div>
-          <DashboardTable
-            v-else-if="panel.chart.kind === 'table'"
-            :panel="panel"
-            :result="panelStates[panel.id]!.result!"
-            :page="panelStates[panel.id]?.page ?? 0"
-            :busy="panelStates[panel.id]?.loading"
-            @update:page="changeTablePage(panel, $event)"
-          />
-          <DashboardChart
-            v-else
-            :panel="panel"
-            :result="panelStates[panel.id]!.result!"
-            :allow-zoom="!editMode && !panelStates[panel.id]?.loading"
-            @zoom="setRange"
-          />
-        </div>
-
-        <p
-          v-if="panelStates[panel.id]?.result?.notice"
-          class="border-t px-3.5 py-1.5 text-xs text-muted-foreground"
-        >
-          {{ panelStates[panel.id]?.result?.notice }}
-        </p>
-
-        <!-- Direct drag-to-resize handles in edit mode -->
-        <template v-if="editMode">
-          <div
-            class="absolute inset-y-2 right-0 z-10 w-2 cursor-ew-resize rounded-r transition-colors hover:bg-primary/30"
-            title="Drag to resize width"
-            aria-label="Resize panel width"
-            @pointerdown="startResize($event, panel, 'x')"
-          />
-          <div
-            class="absolute inset-x-2 bottom-0 z-10 h-2 cursor-ns-resize rounded-b transition-colors hover:bg-primary/30"
-            title="Drag to resize height"
-            aria-label="Resize panel height"
-            @pointerdown="startResize($event, panel, 'y')"
-          />
-          <div
-            class="absolute right-0 bottom-0 z-20 flex size-4 cursor-nwse-resize items-end justify-end rounded-br-xl p-0.5 text-muted-foreground hover:text-primary-text"
-            title="Drag to resize width and height"
-            aria-label="Resize panel"
-            @pointerdown="startResize($event, panel, 'xy')"
-          >
-            <svg
-              viewBox="0 0 10 10"
-              class="size-2.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-            >
-              <path d="M9 3L3 9M9 6.5L6.5 9" />
-            </svg>
-          </div>
-          <span
-            v-if="resizing?.panelId === panel.id"
-            class="pointer-events-none absolute right-3 bottom-3 z-30 rounded bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground shadow border tabular-nums"
-          >
-            {{ panel.width }}/12 × {{ panelBodyHeightPx(panel) }}px
-          </span>
         </template>
-      </article>
-    </div>
+      </DashboardPanelHeader>
+
+      <div
+        class="panel-body relative w-full grow shrink-0 overflow-auto"
+        :class="panel.width < 3 || panelBodyHeightPx(panel) < 144 ? 'p-1' : 'p-2'"
+        :style="{ height: `${panelBodyHeightPx(panel)}px` }"
+      >
+        <RichTextBody
+          v-if="panel.kind === 'rich_text'"
+          :text="panel.text"
+          :aria-label="panel.title"
+          role="region"
+          tabindex="0"
+          class="h-full overflow-auto px-1.5 py-1 text-sm leading-relaxed select-text"
+        />
+        <div
+          v-else-if="editMode && !panelStates[panel.id]"
+          class="flex min-h-full items-center justify-center text-sm text-muted-foreground"
+        >
+          Save the dashboard to load this panel.
+        </div>
+        <div
+          v-else-if="panelStates[panel.id]?.errorMessage && !panelStates[panel.id]?.loading"
+          class="flex min-h-full flex-col items-center justify-center gap-2 text-center"
+        >
+          <AlertTriangle class="size-5 text-destructive" />
+          <p class="text-sm font-medium">
+            {{ errorSummary(panelStates[panel.id]?.errorKind).title }}
+          </p>
+          <p class="max-w-xs text-xs text-muted-foreground">
+            {{ panelStates[panel.id]?.errorMessage || errorSummary(panelStates[panel.id]?.errorKind).hint }}
+          </p>
+          <Button
+            v-if="panelStates[panel.id]?.errorKind !== 'missing_permission'"
+            size="sm"
+            variant="outline"
+            @click="runPanel(panel, true)"
+          >
+            Retry
+          </Button>
+        </div>
+        <div
+          v-else-if="panelStates[panel.id]?.loading && !panelStates[panel.id]?.result"
+          class="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"
+        >
+          <Loader2 class="size-4 animate-spin" /> Loading…
+        </div>
+        <div
+          v-else-if="!panelStates[panel.id]?.result?.rows?.length"
+          class="flex min-h-full items-center justify-center text-sm text-muted-foreground"
+        >
+          No data for this time range.
+        </div>
+        <DashboardTable
+          v-else-if="panel.chart.kind === 'table'"
+          :panel="panel"
+          :result="panelStates[panel.id]!.result!"
+          :page="panelStates[panel.id]?.page ?? 0"
+          :busy="panelStates[panel.id]?.loading"
+          @update:page="changeTablePage(panel, $event)"
+        />
+        <DashboardChart
+          v-else
+          :panel="panel"
+          :result="panelStates[panel.id]!.result!"
+          :allow-zoom="!editMode && !panelStates[panel.id]?.loading"
+          @zoom="setRange"
+        />
+      </div>
+
+      <p
+        v-if="panelStates[panel.id]?.result?.notice"
+        class="border-t px-1.5 py-1.5 text-xs text-muted-foreground"
+      >
+        {{ panelStates[panel.id]?.result?.notice }}
+      </p>
+
+      <!-- Direct drag-to-resize handles in edit mode -->
+      <template v-if="editMode">
+        <div
+          class="absolute inset-y-2 right-0 z-10 w-2 touch-none cursor-ew-resize rounded-r transition-colors hover:bg-primary/30"
+          title="Drag to resize width"
+          aria-label="Resize panel width"
+          @pointerdown="startResize($event, panel, 'x')"
+        />
+        <div
+          class="absolute inset-x-2 bottom-0 z-10 h-2 touch-none cursor-ns-resize rounded-b transition-colors hover:bg-primary/30"
+          title="Drag to resize height"
+          aria-label="Resize panel height"
+          @pointerdown="startResize($event, panel, 'y')"
+        />
+        <div
+          class="absolute right-0 bottom-0 z-20 flex size-4 touch-none cursor-nwse-resize items-end justify-end rounded-br-xl p-0.5 text-muted-foreground hover:text-primary-text"
+          title="Drag to resize width and height"
+          aria-label="Resize panel"
+          @pointerdown="startResize($event, panel, 'xy')"
+        >
+          <svg
+            viewBox="0 0 10 10"
+            class="size-2.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <path d="M9 3L3 9M9 6.5L6.5 9" />
+          </svg>
+        </div>
+        <span
+          v-if="resizing?.panelId === panel.id"
+          class="pointer-events-none absolute right-3 bottom-3 z-30 rounded bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground shadow border tabular-nums"
+        >
+          {{ panel.width }}/12 × {{ panelBodyHeightPx(panel) }}px
+        </span>
+      </template>
+    </DashboardGrid>
 
     <Dialog v-model:open="pickerOpen">
       <DialogContent class="max-h-[90dvh] overflow-auto sm:max-w-4xl">
@@ -1104,6 +1248,7 @@ onBeforeUnmount(() => {
       v-else-if="editingPanel"
       open
       :panel="editingPanel"
+      :creating="!definition.panels.some(p => p.id === editingPanel?.id)"
       :range="activeRange"
       :dashboard-time-zone="definition.time_zone"
       @update:open="!$event && (editingPanel = undefined)"
@@ -1261,3 +1406,9 @@ onBeforeUnmount(() => {
     </Dialog>
   </div>
 </template>
+
+<style scoped>
+.panel-body {
+  container: panel / size;
+}
+</style>

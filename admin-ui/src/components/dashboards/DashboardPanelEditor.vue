@@ -10,6 +10,7 @@ import {
   Database,
   Donut,
   GripVertical,
+  KeyRound,
   Layers,
   LayoutGrid,
   Loader2,
@@ -24,6 +25,9 @@ import { computed, defineAsyncComponent, provide, ref, watch } from 'vue'
 import { credentialClient, dashboardClient, errorMessage, tableClient } from '@/api/client'
 import { chartTypes } from '@/components/dashboards/chartTypes'
 import DashboardChart from '@/components/dashboards/DashboardChart.vue'
+import DashboardKvSelection from './DashboardKvSelection.vue'
+import DashboardStatRules from './DashboardStatRules.vue'
+import { expiryDelay, parseKvResult } from '@/lib/dashboardStat'
 import DashboardTable from '@/components/dashboards/DashboardTable.vue'
 import FilterBuilder from '@/components/FilterBuilder.vue'
 import type { FilterCondition, FilterGroup } from '@/components/filterBuilder'
@@ -60,8 +64,6 @@ import {
   type Measure,
   type MeasureOp,
   type Panel,
-  type PanelHeight,
-  type PanelWidth,
   type QueryResult,
   type SortDirection,
   type TimeRange,
@@ -79,6 +81,7 @@ const ExpressionEditor = defineAsyncComponent(() => import('@/flow/fields/Expres
 const props = defineProps<{
   open: boolean
   panel: Panel
+  creating?: boolean
   range: TimeRange
   dashboardTimeZone?: string
 }>()
@@ -98,6 +101,7 @@ interface SchemaColumn {
 const auth = useAuthStore()
 const confirm = useConfirm()
 const draft = ref<Panel>(clonePanel(props.panel))
+const headerChoiceMade = ref(false)
 const timeSeries = computed(() => draft.value.chart.kind === 'line' || draft.value.chart.kind === 'area')
 const scalar = computed(() => ['stat', 'gauge'].includes(draft.value.chart.kind))
 const hierarchy = computed(() => ['tree', 'treemap'].includes(draft.value.chart.kind))
@@ -134,6 +138,16 @@ let previewAbort: AbortController | undefined
 let catalogAbort: AbortController | undefined
 
 const isDatabase = computed(() => draft.value.source.kind === 'database')
+const isKv = computed(() => draft.value.source.kind === 'kv_store')
+const measureOptions = computed(() => MEASURE_OPS.filter(op => op.value !== 'last' || draft.value.chart.kind === 'stat'))
+const lastValue = computed(() => draft.value.query.measures[0]?.op === 'last')
+const acceptsKv = (kind: string) => ['stat', 'gauge', 'table'].includes(kind)
+function moveSelection(index: number, direction: number) {
+  const source = draft.value.source
+  if (source.kind !== 'kv_store') return
+  const [item] = source.selections.splice(index, 1)
+  if (item) source.selections.splice(index + direction, 0, item)
+}
 
 const tableOptions = computed<TableChoice[]>(() => {
   const id = draft.value.source.kind === 'internal_table' ? draft.value.source.table_id : ''
@@ -194,6 +208,16 @@ const timeColumnOptions = computed<Option[]>(() => [
   { value: '', label: 'None (not filtered by time)' },
   ...temporalColumns.value,
 ])
+const lastDefault = computed(() => draft.value.query.time_column
+  ? 'Use time column' : isDatabase.value ? 'Choose an order column' : 'Table row order')
+function setLastOrder(index: number, field?: string) {
+  const sort = draft.value.query.sort
+  if (!field) sort.splice(index)
+  else {
+    sort[index] = { field, direction: 'desc' }
+    if (sort[1]?.field === sort[0]?.field) sort.splice(1)
+  }
+}
 const timeZoneOptions = computed<Option[]>(() => [
   { value: '', label: 'Inherit dashboard / tenant' },
   ...COMMON_TIME_ZONES.map((tz) => ({ value: tz, label: tz })),
@@ -559,12 +583,31 @@ async function selectTable(tableId: string | undefined) {
   draft.value.source = { kind: 'internal_table', table_id: tableId }
 }
 
-function setSourceKind(kind: 'internal_table' | 'database') {
+async function setSourceKind(kind: Panel['source']['kind']) {
   if (kind === draft.value.source.kind) return
+  if (kind === 'kv_store' && !acceptsKv(draft.value.chart.kind)) return
+  const source = draft.value.source
+  if ((hasDataSettings.value || draft.value.display.stat?.missing || draft.value.display.stat?.property_missing
+    || (source.kind === 'kv_store' && source.selections.some(s => s.key || s.path || s.length))
+    || (source.kind === 'internal_table' && source.table_id) || (source.kind === 'database' && source.credential_id)) && !await confirm({
+    title: 'Switch source?',
+    message: 'Remove the current selections, query and source-specific fallback labels. Keep compatible display options.',
+    confirmLabel: 'Switch source',
+  })) return
+  if (source !== draft.value.source) return
+  if (draft.value.display.stat) {
+    delete draft.value.display.stat.missing
+    delete draft.value.display.stat.property_missing
+  }
   catalogAbort?.abort()
   catalogError.value = ''
   columns.value = []
-  if (kind === 'internal_table') {
+  if (kind === 'kv_store') {
+    draft.value.source = { kind, selections: [{ key: '' }] }
+    resetQuery()
+    draft.value.query.measures = []
+    return
+  } else if (kind === 'internal_table') {
     draft.value.source = { kind: 'internal_table', table_id: '' }
   } else {
     const firstCred = dbCredentials.value[0]?.id ?? ''
@@ -580,16 +623,37 @@ function setSourceKind(kind: 'internal_table' | 'database') {
 }
 
 async function setChartKind(kind: Panel['chart']['kind']) {
-  const { query, chart } = draft.value
+  const { query, chart, source, display } = draft.value
   if (chart.kind === kind) return
-  if (kind === 'stat' || kind === 'gauge') {
-    const losesSettings = query.dimensions.length || query.columns.length || query.json_columns?.length
-      || query.split_by || query.sort.length || query.measures.length > 1
-    if (losesSettings && !await confirm({
-      title: kind === 'stat' ? 'Switch to single value?' : 'Switch to gauge?',
-      message: 'Keep the first measure, filters and time column. Remove other measures, grouping, split, row columns and sorting.',
+  if (source.kind === 'kv_store' && !acceptsKv(kind)) return
+  const changingToScalar = kind === 'stat' || kind === 'gauge'
+  const losesQuery = source.kind !== 'kv_store' && changingToScalar && (query.dimensions.length || query.columns.length || query.json_columns?.length
+    || query.split_by || query.sort.length || query.measures.length > 1)
+  const losesLast = lastValue.value && kind !== 'stat'
+  if (display.stat || (source.kind === 'kv_store' && source.selections.length > 1) || losesQuery || losesLast) {
+    if (!await confirm({
+      title: kind === 'stat' ? 'Switch to single value?' : kind === 'gauge' ? 'Switch to gauge?' : 'Switch chart?',
+      message: [
+        display.stat && 'Remove Single value formatting rules.',
+        losesLast && 'Replace Last value with Count rows and clear the row order.',
+        source.kind === 'kv_store' && source.selections.length > 1 && 'Keep only the first KV selection.',
+        losesQuery && !losesLast && 'Keep the first measure, filters and time column. Remove other measures, grouping, split, row columns and sorting.',
+      ].filter(Boolean).join(' '),
       confirmLabel: 'Switch',
     })) return
+    delete display.stat
+    if (losesLast) {
+      query.measures = [{ op: 'count_rows' }]
+      query.sort = []
+    }
+  }
+  if (props.creating && !headerChoiceMade.value) draft.value.hide_header = kind === 'stat'
+  if (source.kind === 'kv_store') {
+    if (kind !== 'table') source.selections.splice(1)
+    draft.value.chart = kind === 'table' ? { kind, page_size: 50 } : kind === 'gauge' ? { kind, min: 0, max: 100 } : { kind: 'stat' }
+    return
+  }
+  if (kind === 'stat' || kind === 'gauge') {
     draft.value.query = {
       ...query, columns: [], json_columns: [], dimensions: [], split_by: undefined, sort: [],
       measures: [query.measures[0] ?? { op: 'count_rows' }],
@@ -733,6 +797,7 @@ function updateMeasure(idx: number, patch: Partial<Measure>) {
   const next = [...draft.value.query.measures]
   const current = next[idx] ?? { op: 'count_rows' as MeasureOp }
   const updated: Measure = { ...current, ...patch }
+  if (current.op === 'last' && updated.op !== 'last') draft.value.query.sort = []
   if (patch.op === 'count_rows') {
     delete updated.column
     delete updated.json_path
@@ -922,18 +987,23 @@ function setTableMode(mode: 'rows' | 'grouped') {
   }
 }
 
-function setHeightPreset(value: PanelHeight) {
-  draft.value.height = value
+function setHeightPreset(value?: string) {
+  const preset = HEIGHT_OPTIONS.find(h => h.value === value)
+  if (!preset) return
+  draft.value.height = preset.value
   delete draft.value.height_px
 }
 
-function setCustomHeightPx(raw: string | number) {
-  const num = Number(raw)
-  if (!Number.isFinite(num) || raw === '') {
+function setCustomHeightPx(event: Event) {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  const num = input.valueAsNumber
+  if (!Number.isFinite(num)) {
     delete draft.value.height_px
     return
   }
   draft.value.height_px = Math.min(MAX_PANEL_HEIGHT_PX, Math.max(MIN_PANEL_HEIGHT_PX, Math.round(num)))
+  input.value = String(draft.value.height_px)
 }
 
 function setSort(field: string | undefined, direction?: SortDirection) {
@@ -962,10 +1032,12 @@ function schedulePreview() {
 }
 
 async function runPreview() {
+  const started = Date.now()
   clearTimeout(previewTimer)
   previewAbort?.abort()
   previewAbort = new AbortController()
   const signal = previewAbort.signal
+  previewResult.value = undefined
 
   previewLoading.value = false
   if (draft.value.source.kind === 'internal_table' && !draft.value.source.table_id) {
@@ -986,7 +1058,7 @@ async function runPreview() {
       dashboardTimeZone: props.dashboardTimeZone ?? '',
       panelJson: JSON.stringify({
         ...draft.value,
-        query: { ...draft.value.query, filters: fromUiFilters(filterModel.value) },
+        query: isKv.value ? {} : { ...draft.value.query, filters: fromUiFilters(filterModel.value) },
       }),
       rangeJson: JSON.stringify(props.range),
       page: 0,
@@ -999,7 +1071,14 @@ async function runPreview() {
       return
     }
     if (outcome.status === PanelQueryStatus.READY) {
-      previewResult.value = JSON.parse(outcome.resultJson) as QueryResult
+      previewResult.value = draft.value.source.kind === 'kv_store'
+        ? parseKvResult(outcome.resultJson, draft.value.source.selections.length)
+        : JSON.parse(outcome.resultJson) as QueryResult
+      const delay = expiryDelay(previewResult.value, Date.now() - started)
+      if (delay !== undefined) {
+        if (!delay) previewResult.value = undefined
+        previewTimer = setTimeout(schedulePreview, Math.min(delay, 2147483647))
+      }
     } else if (outcome.status === PanelQueryStatus.PENDING && outcome.queryId) {
       await pollPreview(outcome.queryId, signal)
     } else {
@@ -1053,6 +1132,7 @@ watch(() => props.open, async (open, _, onCleanup) => {
     clearTimeout(previewTimer)
   })
   draft.value = clonePanel(props.panel)
+  headerChoiceMade.value = false
   filterModel.value = toUiFilters(draft.value.query.filters)
   previewResult.value = undefined
   previewError.value = ''
@@ -1062,7 +1142,7 @@ watch(() => props.open, async (open, _, onCleanup) => {
   if (closed) return
   if (draft.value.source.kind === 'internal_table') {
     await loadTableSchema(draft.value.source.table_id)
-  } else if (draft.value.source.credential_id) {
+  } else if (draft.value.source.kind === 'database' && draft.value.source.credential_id) {
     await browseDbSchemas(draft.value.source.credential_id)
   }
   if (!closed) schedulePreview()
@@ -1100,7 +1180,7 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
             <h3 class="text-sm font-medium">
               Source
             </h3>
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 class="flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors"
@@ -1121,6 +1201,17 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                 @click="setSourceKind('database')"
               >
                 <Database class="size-4" /> Database
+              </button>
+              <button
+                type="button"
+                class="flex items-center justify-center gap-2 rounded-md border px-2 py-2 text-xs font-medium disabled:opacity-50"
+                :class="isKv ? 'border-primary bg-primary/10 text-primary-text' : 'text-muted-foreground hover:bg-accent'"
+                :disabled="!acceptsKv(draft.chart.kind)"
+                :title="!acceptsKv(draft.chart.kind) ? 'Choose Single value, Gauge or Table first' : undefined"
+                :aria-pressed="isKv"
+                @click="setSourceKind('kv_store')"
+              >
+                <KeyRound class="size-4" /> KV Store
               </button>
             </div>
 
@@ -1159,6 +1250,64 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
               </p>
             </div>
 
+            <div
+              v-else-if="draft.source.kind === 'kv_store'"
+              class="space-y-3"
+            >
+              <p class="text-xs text-muted-foreground">
+                Current value · Not filtered by time. Manual and triggered runs share these keys.
+                Single value shows the last value written to the key. All readers see the panel title. Keep secrets in Credentials.
+              </p>
+              <div
+                v-for="(_, i) in draft.source.selections"
+                :key="i"
+                class="space-y-2 border-l-2 border-primary/40 pl-3"
+              >
+                <DashboardKvSelection
+                  v-model="draft.source.selections[i]"
+                  :reading="previewResult?.kv?.[i]"
+                />
+                <div
+                  v-if="draft.source.selections.length > 1"
+                  class="flex gap-2"
+                >
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Move key up"
+                    :disabled="!i"
+                    @click="moveSelection(i, -1)"
+                  >
+                    <ArrowUp />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Move key down"
+                    :disabled="i === draft.source.selections.length - 1"
+                    @click="moveSelection(i, 1)"
+                  >
+                    <ArrowDown />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    @click="draft.source.selections.splice(i, 1)"
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </div>
+              <Button
+                v-if="draft.chart.kind === 'table'"
+                size="sm"
+                variant="outline"
+                :disabled="draft.source.selections.length >= 50"
+                @click="draft.source.selections.push({ key: '' })"
+              >
+                Add key
+              </Button>
+            </div>
             <div
               v-else
               class="space-y-2.5"
@@ -1263,6 +1412,8 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                   ? 'border-primary bg-primary/10 text-primary-text'
                   : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'"
                 :aria-pressed="draft.chart.kind === item.kind"
+                :disabled="isKv && !acceptsKv(item.kind)"
+                :title="isKv && !acceptsKv(item.kind) ? 'KV Store provides current readings only' : undefined"
                 @click="setChartKind(item.kind)"
               >
                 <component
@@ -1375,7 +1526,7 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
             </div>
 
             <div
-              v-else-if="draft.chart.kind === 'table'"
+              v-else-if="draft.chart.kind === 'table' && !isKv"
               class="flex flex-wrap items-center gap-2 text-xs"
             >
               <Label>Rows per page</Label>
@@ -1390,7 +1541,10 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
           </section>
 
           <!-- Data -->
-          <section class="space-y-3 border-t pt-4">
+          <section
+            v-if="!isKv"
+            class="space-y-3 border-t pt-4"
+          >
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-sm font-medium">
                 Data
@@ -1602,14 +1756,19 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                     <SimpleSelect
                       :model-value="m.op"
                       class="w-36 shrink-0"
-                      :options="MEASURE_OPS.map((o) => ({ value: o.value, label: o.label }))"
-                      @update:model-value="updateMeasure(idx, { op: $event as MeasureOp })"
+                      aria-label="Measure"
+                      :options="measureOptions"
+                      @update:model-value="op => {
+                        const selected = measureOptions.find(o => o.value === op)
+                        if (selected) updateMeasure(idx, { op: selected.value })
+                      }"
                     />
                     <template v-if="MEASURE_OPS.find((o) => o.value === m.op)?.needsColumn">
                       <SimpleSelect
                         v-if="allColumnOptions.length"
                         :model-value="m.column ?? ''"
                         class="min-w-0 flex-1"
+                        aria-label="Measure column"
                         :options="MEASURE_OPS.find((o) => o.value === m.op)?.needsNumeric ? numericColumns : allColumnOptions"
                         placeholder="Column"
                         @update:model-value="updateMeasure(idx, { column: $event ?? '' })"
@@ -1632,6 +1791,43 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                     >
                       <Trash2 class="size-3.5" />
                     </Button>
+                  </div>
+                  <div
+                    v-if="m.op === 'last'"
+                    class="space-y-2"
+                  >
+                    <p class="text-xs text-muted-foreground">
+                      Show the value from the last matching row, even when that value is null.
+                      The greatest order value comes last.
+                    </p>
+                    <div class="grid grid-cols-2 gap-2">
+                      <div
+                        v-for="(label, index) in ['Order by', 'Tie-breaker']"
+                        :key="label"
+                        class="min-w-0 space-y-1"
+                      >
+                        <Label class="text-xs">{{ label }}</Label>
+                        <SimpleSelect
+                          v-if="groupableColumns.length"
+                          :aria-label="label"
+                          :disabled="index === 1 && !draft.query.sort[0]"
+                          :model-value="draft.query.sort[index]?.field ?? ''"
+                          :options="[
+                            { value: '', label: index === 0 ? lastDefault : 'None' },
+                            ...groupableColumns.filter(c => !index || c.value !== draft.query.sort[0]?.field),
+                          ]"
+                          @update:model-value="setLastOrder(index, $event)"
+                        />
+                        <Input
+                          v-else
+                          :aria-label="label"
+                          :placeholder="index === 0 ? lastDefault : 'Optional'"
+                          :disabled="index === 1 && !draft.query.sort[0]"
+                          :model-value="draft.query.sort[index]?.field ?? ''"
+                          @update:model-value="setLastOrder(index, String($event))"
+                        />
+                      </div>
+                    </div>
                   </div>
                   <div
                     v-if="MEASURE_OPS.find((o) => o.value === m.op)?.needsColumn && (isJsonColumn(m.column) || m.json_path)"
@@ -1662,6 +1858,21 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                         {{ s.path }}
                       </button>
                     </div>
+                  </div>
+                  <div
+                    v-if="draft.chart.kind === 'stat'"
+                    class="space-y-1"
+                  >
+                    <Label
+                      :for="`measure-label-${idx}`"
+                      class="text-xs"
+                    >Measure label</Label>
+                    <Input
+                      :id="`measure-label-${idx}`"
+                      :model-value="m.label ?? ''"
+                      placeholder="Automatic"
+                      @update:model-value="updateMeasure(idx, { label: String($event).trim() ? String($event) : undefined })"
+                    />
                   </div>
                 </div>
               </div>
@@ -2007,7 +2218,10 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
           </section>
 
           <!-- Filters -->
-          <section class="space-y-2 border-t pt-4">
+          <section
+            v-if="!isKv"
+            class="space-y-2 border-t pt-4"
+          >
             <FilterBuilder
               v-model="filterModel"
               title="Filters"
@@ -2049,7 +2263,10 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
           </section>
 
           <!-- Time column -->
-          <section class="space-y-2 border-t pt-4">
+          <section
+            v-if="!isKv"
+            class="space-y-2 border-t pt-4"
+          >
             <h3 class="text-sm font-medium">
               Time column
             </h3>
@@ -2067,6 +2284,11 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
           </section>
 
           <!-- Display -->
+          <DashboardStatRules
+            v-if="draft.chart.kind === 'stat'"
+            v-model="draft.display.stat"
+            :kv="isKv"
+          />
           <section class="space-y-2 border-t pt-4">
             <h3 class="text-sm font-medium">
               Display
@@ -2082,6 +2304,17 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                 rows="2"
               />
             </div>
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                id="hide-panel-header"
+                v-model="draft.hide_header"
+                type="checkbox"
+                @change="headerChoiceMade = true"
+              > Hide panel header
+            </label>
+            <p class="text-xs text-muted-foreground">
+              Hide the title, description and toolbar when viewing the dashboard.
+            </p>
             <div class="grid grid-cols-2 gap-2">
               <div
                 v-if="timeSeries || draft.chart.kind === 'bar'"
@@ -2107,10 +2340,11 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
               <div class="space-y-1">
                 <Label>Decimals</Label>
                 <Input
-                  v-model.number="draft.display.decimals"
+                  :model-value="draft.display.decimals"
                   type="number"
                   min="0"
                   max="10"
+                  @update:model-value="draft.display.decimals = $event === '' ? undefined : Number($event)"
                 />
               </div>
             </div>
@@ -2120,7 +2354,8 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                 <SimpleSelect
                   :model-value="String(draft.width)"
                   :options="WIDTH_OPTIONS.map((w) => ({ value: String(w), label: `${w} / 12` }))"
-                  @update:model-value="draft.width = (Number($event) || 6) as PanelWidth"
+                  aria-label="Width (columns)"
+                  @update:model-value="draft.width = WIDTH_OPTIONS.find(w => String(w) === $event) ?? draft.width"
                 />
               </div>
               <div class="space-y-1">
@@ -2128,19 +2363,21 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                 <SimpleSelect
                   :model-value="draft.height"
                   :options="HEIGHT_OPTIONS.map((h) => ({ value: h.value, label: `${h.label} (${h.px}px)` }))"
-                  @update:model-value="setHeightPreset(($event || 'medium') as PanelHeight)"
+                  aria-label="Height preset"
+                  @update:model-value="setHeightPreset"
                 />
               </div>
             </div>
             <div class="space-y-1">
-              <Label>Custom height (px, optional)</Label>
+              <Label for="dashboard-height">Custom height (80–1000 px, optional)</Label>
               <Input
+                id="dashboard-height"
                 type="number"
                 :min="MIN_PANEL_HEIGHT_PX"
                 :max="MAX_PANEL_HEIGHT_PX"
                 :model-value="draft.height_px ?? ''"
                 placeholder="Use preset height"
-                @update:model-value="setCustomHeightPx($event)"
+                @change="setCustomHeightPx"
               />
             </div>
             <label
@@ -2158,7 +2395,10 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
         <!-- Live preview -->
         <div class="flex min-h-0 min-w-0 flex-col bg-muted/20 p-5 lg:col-span-7">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div class="min-w-0">
+            <div
+              v-if="!draft.hide_header"
+              class="min-w-0"
+            >
               <h3 class="truncate text-sm font-semibold">
                 {{ draft.title || 'Untitled panel' }}
               </h3>
@@ -2242,7 +2482,10 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
         >
           Cancel
         </Button>
-        <Button @click="submit">
+        <Button
+          :disabled="(isKv || lastValue || !!draft.display.stat) && (!!previewError || previewLoading)"
+          @click="submit"
+        >
           Apply panel
         </Button>
       </DialogFooter>

@@ -699,6 +699,77 @@ async fn live_dashboard_stat_area_and_zoom_including_mssql() {
         panel.chart = ChartConfig::Stat;
         panel.query.dimensions.clear();
         assert_eq!(query(&panel).await.rows, vec![vec![json!("2")]], "{engine}");
+        let mut last = panel.clone();
+        last.query = serde_json::from_value(json!({
+            "time_column":"placed", "measures":[{"op":"last","column":"amount"}]
+        }))
+        .unwrap();
+        let reading = query(&last).await;
+        assert_eq!(reading.columns[0].kind, "decimal", "{engine}");
+        assert_eq!(reading.rows, vec![vec![json!("-1.125")]], "{engine}");
+        last.query.sort = serde_json::from_value(json!([{"field":"customer"}])).unwrap();
+        let error = dashboard::run_dashboard_query(&credential, &last, Some(&range), "UTC", 0)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("tie-breaker"), "{engine}");
+        last.query.sort = serde_json::from_value(json!([
+            {"field":"customer"}, {"field":"placed"}
+        ]))
+        .unwrap();
+        last.query.measures[0].column = Some("channel".into());
+        let reading = query(&last).await;
+        assert_eq!(reading.columns[0].kind, "text");
+        assert_eq!(reading.rows, vec![vec![json!("store")]], "{engine}");
+        last.query.measures[0].column = Some("payload".into());
+        last.query.measures[0].json_path = Some("items".into());
+        assert_eq!(query(&last).await.rows, vec![vec![json!("3")]], "{engine}");
+        last.query = serde_json::from_value(json!({
+            "measures":[{"op":"last","column":"amount"}],
+            "sort":[{"field":"placed"}]
+        }))
+        .unwrap();
+        for (customer, expected) in [
+            ("a", json!("-1.125")),
+            ("b", json!(null)),
+            ("missing", json!(null)),
+        ] {
+            last.query.filters = serde_json::from_value(json!({
+                "combinator":"and",
+                "children":[{"column":"customer","operator":"equal","value":customer}]
+            }))
+            .unwrap();
+            assert_eq!(query(&last).await.rows, [[expected]], "{engine}");
+        }
+        last.query.filters = None;
+        last.query.sort = serde_json::from_value(json!([
+            {"field":"channel"}, {"field":"amount"}
+        ]))
+        .unwrap();
+        assert_eq!(
+            query(&last).await.rows,
+            [[json!("9007199254740993.125")]],
+            "{engine}"
+        );
+        last.query =
+            serde_json::from_value(json!({"measures":[{"op":"max","column":"placed"}]})).unwrap();
+        last.display.stat =
+            Some(serde_json::from_value(json!({"date_format":"relative"})).unwrap());
+        let reading = query(&last).await;
+        assert_eq!(
+            reading.columns[0].kind,
+            if matches!(db, Database::Postgres) {
+                "timestamp"
+            } else {
+                "datetime"
+            }
+        );
+        assert!(
+            reading.rows[0][0]
+                .as_str()
+                .unwrap()
+                .replace(' ', "T")
+                .starts_with("2026-06-01T12:00:00")
+        );
         let text = match db {
             Database::Mysql | Database::Mariadb => "CHAR",
             _ => "VARCHAR(64)",

@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Download } from '@lucide/vue'
 import { computed, ref } from 'vue'
 
 import { Button } from '@/components/ui/button'
+import { compareValues } from '@/lib/dashboardStat'
 import {
   downloadData,
   formatExactValue,
@@ -34,29 +35,6 @@ function isNumericCol(col: ResultColumn): boolean {
   return col.role === 'measure' || NUMERIC_KINDS.has(col.kind)
 }
 
-// Exact SQL decimals may share a Number representation. Compare those strings
-// at the same scale before using their order for display and export.
-function compareValues(a: unknown, b: unknown, numeric: boolean) {
-  const left = String(a)
-  const right = String(b)
-  if (numeric) {
-    const x = Number(left)
-    const y = Number(right)
-    if (x < y) return -1
-    if (x > y) return 1
-    if (x === y) {
-      if (left === right || !/^-?\d+(\.\d+)?$/.test(left) || !/^-?\d+(\.\d+)?$/.test(right)) return 0
-      const [aWhole, aFraction = ''] = left.split('.')
-      const [bWhole, bFraction = ''] = right.split('.')
-      const scale = Math.max(aFraction.length, bFraction.length)
-      const first = BigInt(aWhole + aFraction.padEnd(scale, '0'))
-      const second = BigInt(bWhole + bFraction.padEnd(scale, '0'))
-      return first < second ? -1 : first > second ? 1 : 0
-    }
-  }
-  return left.localeCompare(right)
-}
-
 function toggleSort(index: number) {
   if (sortCol.value === index) {
     if (sortDir.value === 'desc') sortDir.value = 'asc'
@@ -82,6 +60,13 @@ const rowOrder = computed(() => {
     const vb = props.result.rows[b]?.[idx]
     if (va == null) return vb == null ? 0 : 1
     if (vb == null) return -1
+    const readings = props.result.kv
+    if (col?.key === 'value' && readings) {
+      const left = readings[a]?.kind ?? ''
+      const right = readings[b]?.kind ?? ''
+      if (left !== right) return left.localeCompare(right) * dir
+      return compareValues(va, vb, left === 'number') * dir
+    }
     return compareValues(va, vb, numeric) * dir
   })
 })
@@ -95,13 +80,22 @@ function download(format: 'csv' | 'json') {
   downloadData(props.panel, {
     ...props.result,
     rows: displayedRows.value,
+    kv: props.result.kv && rowOrder.value.flatMap(i => props.result.kv?.[i] ?? []),
     bucket_bounds: bounds && rowOrder.value.flatMap((i) => bounds[i] ?? []),
   }, currentPage(), format)
 }
 </script>
 
 <template>
-  <div class="flex h-full flex-col">
+  <div class="flex h-full flex-col overflow-auto">
+    <p
+      v-if="result.kv?.[0] && panel.chart.kind !== 'table'"
+      class="px-3 py-1 text-xs text-muted-foreground"
+    >
+      {{ result.kv[0].state.replaceAll('_', ' ') }} · {{ result.kv[0].kind }}
+      <span v-if="result.kv[0].updated_at"> · Updated {{ result.kv[0].updated_at }}</span>
+      <span v-if="result.kv[0].expires_at"> · Expires {{ result.kv[0].expires_at }}</span>
+    </p>
     <div
       v-if="showExport"
       class="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
@@ -126,13 +120,14 @@ function download(format: 'csv' | 'json') {
         class="w-full"
       >{{ result.notice || 'Only the displayed results will be exported.' }}</span>
     </div>
-    <div class="min-h-0 flex-1 overflow-auto">
+    <div class="min-h-16 flex-1 overflow-auto">
       <table class="w-full border-collapse text-sm">
         <thead class="sticky top-0 z-10 bg-card shadow-[0_1px_0_0_var(--border)]">
           <tr class="text-left text-xs font-medium text-muted-foreground">
             <th
               v-for="(col, ci) in result.columns"
               :key="col.key"
+              :aria-sort="sortCol === ci ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined"
               class="whitespace-nowrap px-3 py-2"
               :class="isNumericCol(col) ? 'text-right' : 'text-left'"
             >
@@ -185,6 +180,8 @@ function download(format: 'csv' | 'json') {
                 v-else-if="row[ci] === null || row[ci] === undefined"
                 class="text-muted-foreground/60"
               >—</span>
+              <span v-else-if="result.kv && row[ci] === '' && col.key === 'value'">Empty text</span>
+              <span v-else-if="result.kv && col.key === 'state'">{{ String(row[ci]).replaceAll('_', ' ') }}</span>
               <span v-else>{{ formatExactValue(row[ci], col, panel.display.unit, panel.display.decimals, result) }}</span>
             </td>
           </tr>
@@ -193,7 +190,7 @@ function download(format: 'csv' | 'json') {
     </div>
     <div
       v-if="paginated"
-      class="flex items-center justify-between border-t px-3 py-1.5 text-xs text-muted-foreground"
+      class="flex min-w-max items-center justify-between gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground"
     >
       <span class="tabular-nums">Page {{ currentPage() + 1 }} · {{ result.total_rows.toLocaleString() }} total</span>
       <div class="flex gap-1">

@@ -171,10 +171,13 @@ describe('dashboards helpers', () => {
   })
 
   it('snaps dragged panel widths and pixel heights within bounds', () => {
-    expect(snapPanelWidth(2.1)).toBe(3)
+    expect(snapPanelWidth(-1)).toBe(1)
+    expect(snapPanelWidth(2.1)).toBe(2)
     expect(snapPanelWidth(5.3)).toBe(6)
     expect(snapPanelWidth(10.5)).toBe(12)
-    expect(snapPanelHeightPx(120)).toBe(180)
+    expect(snapPanelHeightPx(120)).toBe(128)
+    expect(snapPanelHeightPx(20)).toBe(80)
+    expect(panelBodyHeightPx({ height: 'compact' })).toBe(80)
     expect(snapPanelHeightPx(1200)).toBe(1000)
     expect(panelBodyHeightPx({ height: 'small' })).toBe(224)
     expect(panelBodyHeightPx({ height: 'medium', height_px: 420 })).toBe(420)

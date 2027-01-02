@@ -160,6 +160,7 @@ reviewed_tools! {
         | "move_internal_table" => ("Tables", vec![TablesManage]),
         "list_kv_keys" | "get_kv_key" => ("Key-Value Store", vec![KvRead]),
         "set_kv_key" | "delete_kv_key" => ("Key-Value Store", vec![KvRead,KvWrite]),
+        "query_dashboard_kv_panels" => ("Dashboards", vec![DashboardsRead, KvRead]),
         "list_dashboards"
         | "get_dashboard"
         | "query_dashboard_panel"

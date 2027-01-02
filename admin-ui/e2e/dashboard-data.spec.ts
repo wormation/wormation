@@ -9,12 +9,263 @@ import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { DashboardService, PanelQueryStatus, QueryPanelRequestSchema } from '../src/gen/wormation/v1/dashboard_pb'
 import { InternalColumnKind as Kind } from '../src/gen/wormation/v1/table_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
+import { SharedKvService } from '../src/gen/wormation/v1/kv_pb'
+import { FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { RunService } from '../src/gen/wormation/v1/run_pb'
 import { panelStarter, richTextPanel } from '../src/lib/dashboards'
 import { tableFixture } from './tables'
 import { releaseTestTenants } from './tenant-fixture'
 import { createTestTransport } from './transport'
 
 test.use({ trace: 'off' })
+test('KV dashboard shows a projected reading and refreshes the saved key', async ({ page, baseURL }) => {
+  const transport = createTestTransport(baseURL ?? '')
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await createClient(AuthService, transport).login(account)
+  const auth = { headers: { Authorization: `Bearer ${token}` } }
+  const kv = createClient(SharedKvService, transport)
+  const api = createClient(DashboardService, transport)
+  const key = `dashboard.${crypto.randomUUID()}`
+  const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
+    name: 'Report ERP sync', nodes: [
+      { id: 'start', type: 'trigger.start', configJson: '{}' },
+      { id: 'write', type: 'core.kvStore', behaviorVersion: 1, x: 300, configJson: JSON.stringify({
+        operation: 'set', key, valueType: 'object', value: '{{ $json }}',
+      }) },
+    ], edges: [{ from: 'start', to: 'write' }],
+  } }, auth)
+  if (!flow) throw Error('Missing workflow')
+  const runs = createClient(RunService, transport)
+  async function write(processed: number) {
+    const { runId } = await runs.startRun({ flowId: flow?.id, draft: flow, inputJson: JSON.stringify({ processed, sibling: 'private' }) }, auth)
+    await expect.poll(async () => (await runs.getRun({ runId }, auth)).state?.run?.status).toBe('succeeded')
+  }
+  await write(1482)
+  const { dashboard } = await api.saveDashboard({ name: 'ERP health', definitionJson: '{"version":1,"panels":[]}' }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  await page.goto('/dashboards')
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByText('ERP health', { exact: true })).toBeVisible()
+  await page.goto(`/dashboards/${dashboard.id}`)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.getByRole('button', { name: /Single value/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit panel' })
+  await expect(dialog.getByRole('checkbox', { name: 'Hide panel header' })).toBeChecked()
+  await dialog.getByRole('button', { name: 'KV Store' }).click()
+  await dialog.getByPlaceholder('erp.sync').fill(key)
+  await dialog.getByPlaceholder('processed or items[0].price').fill('processed')
+  await expect(dialog.getByText('1482', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Filters', { exact: true })).toHaveCount(0)
+  await dialog.getByLabel('Single value formatting').press('Space')
+  await dialog.getByRole('button', { name: 'Add base' }).click()
+  await expect(dialog.getByText('Normal', { exact: true })).toBeVisible()
+  await button('Apply panel').click()
+  await button('Save').click()
+  await expect(page.getByRole('article')).toContainText('1482')
+  await expect(page.locator('article h2')).toHaveCount(0)
+  const contrast = await page.getByRole('article').evaluate(article => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    function luminance(color: string) {
+      if (!ctx) throw Error('Missing canvas')
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
+      const linear = (v: number) => v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4
+      return linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722
+    }
+    return ['default-light', 'default-dark', 'custom'].flatMap(scheme => {
+      article.dataset.scheme = scheme
+      if (scheme === 'custom') {
+        article.style.setProperty('--card', '#0b3440')
+        article.style.setProperty('--card-foreground', '#e4fbff')
+      }
+      const bg = luminance(getComputedStyle(article).backgroundColor)
+      const ratios = Array.from(article.querySelectorAll('dd'), item => {
+        const fg = luminance(getComputedStyle(item).color)
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+      })
+      delete article.dataset.scheme
+      article.style.removeProperty('--card')
+      article.style.removeProperty('--card-foreground')
+      return ratios
+    })
+  })
+  expect(contrast).toHaveLength(6)
+  expect(Math.min(...contrast)).toBeGreaterThanOrEqual(4.5)
+  const saved = (await api.getDashboard({ id: dashboard.id }, auth)).dashboard
+  expect(saved?.definitionJson).toContain('"version":5')
+  expect(saved?.definitionJson).not.toContain('private')
+  for (const kind of ['table', 'gauge']) {
+    const { outcome } = await api.previewPanel({ panelJson: JSON.stringify({
+      id: crypto.randomUUID(), title: 'ERP', source: { kind: 'kv_store', selections: [{ key, path: 'processed' }] },
+      chart: { kind }, query: {},
+    }) }, auth)
+    expect(outcome?.status).toBe(PanelQueryStatus.READY)
+    expect(outcome?.resultJson).toContain('1482')
+    expect(outcome?.resultJson).not.toContain('private')
+  }
+  await write(0)
+  await button('Refresh').click()
+  await expect(page.locator('article dd').first()).toHaveText('0')
+  await page.reload()
+  await expect(page.getByRole('article')).toContainText('Normal')
+  if (!saved) throw Error('Missing saved dashboard')
+  await button('Edit').click()
+  await page.getByLabel('Duplicate panel', { exact: true }).click()
+  await api.saveDashboard({ id: saved.id, name: 'Concurrent edit', definitionJson: saved.definitionJson, expectedRevision: saved.revision }, auth)
+  await button('Save').click()
+  await expect(page.getByRole('dialog', { name: 'Dashboard changed' })).toBeVisible()
+  await button('Save as copy').click()
+  await expect(page.getByRole('heading', { name: 'ERP health (copy)' })).toBeVisible()
+  await expect(page.getByRole('article').filter({ hasText: 'Normal' })).toHaveCount(2)
+  await api.deleteDashboard({ id: new URL(page.url()).pathname.split('/').pop() }, auth)
+  await api.deleteDashboard({ id: dashboard.id }, auth)
+  const { metadata } = await kv.getKey({ key }, auth)
+  await kv.deleteKey({ key, revision: metadata?.revision }, auth)
+})
+
+test('Single value reads every KV type and repairs an invalid property on a date', async ({ page, baseURL }) => {
+  const transport = createTestTransport(baseURL ?? '')
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await createClient(AuthService, transport).login(account)
+  const auth = { headers: { Authorization: `Bearer ${token}` } }
+  const kv = createClient(SharedKvService, transport)
+  const api = createClient(DashboardService, transport)
+  const prefix = `types.${crypto.randomUUID()}`
+  const samples = [
+    { type: 'date', value: '2028-02-29', label: '2028-02-29' },
+    { type: 'datetime', value: '2028-02-29T23:59:59.123456', label: '2028-02-29T23:59:59.123456' },
+    { type: 'text', value: '00123', label: '00123' },
+    { type: 'number', value: 0, label: '0' },
+    { type: 'boolean', value: false, label: 'false' },
+    { type: 'null', value: null, label: 'No value' },
+    { type: 'object', value: { field: '<b>test</b>' }, label: '{"field":"<b>test</b>"}' },
+    { type: 'array', value: [1, false, null], label: '[1,false,null]' },
+  ]
+  const panels = []
+  for (const { type, value } of samples) {
+    const key = `${prefix}.${type}`
+    await kv.setKey({ key, valueType: type, valueJson: JSON.stringify(value) }, auth)
+    const selection = type === 'date' ? { key, path: 'old.field' } : { key }
+    panels.push({
+      id: crypto.randomUUID(), title: type, chart: { kind: 'stat' }, query: {},
+      source: { kind: 'kv_store', selections: [selection] },
+    })
+  }
+  const { dashboard } = await api.saveDashboard({
+    name: 'All KV types', definitionJson: JSON.stringify({ version: 5, panels }),
+  }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  await page.goto(`/dashboards/${dashboard.id}`)
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const date = page.getByRole('article').first()
+  await expect(date).toContainText('Date has no properties')
+  await expect(date).not.toContainText('2028-02-29')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await date.getByLabel('Edit panel', { exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit panel' })
+  await dialog.getByRole('button', { name: 'Use whole value' }).click()
+  await expect(dialog.locator('dd')).toHaveText('2028-02-29')
+  await expect(dialog.getByLabel('Property (optional)')).toHaveCount(0)
+  await expect(dialog.getByLabel('Array length')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Apply panel' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(date.locator('dd')).toHaveText('2028-02-29')
+  await page.reload()
+  await expect(page.locator('article dd')).toHaveText(samples.map(sample => sample.label))
+  await expect(page.locator('article dd b')).toHaveCount(0)
+  await api.deleteDashboard({ id: dashboard.id }, auth)
+  for (const { type } of samples) {
+    const key = `${prefix}.${type}`
+    const { metadata } = await kv.getKey({ key }, auth)
+    await kv.deleteKey({ key, revision: metadata?.revision }, auth)
+  }
+})
+
+test('a copied KV dashboard rechecks a renewed heartbeat and exports only the selected readings', async ({ page, baseURL }) => {
+  const transport = createTestTransport(baseURL ?? '')
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await createClient(AuthService, transport).login(account)
+  const auth = { headers: { Authorization: `Bearer ${token}` } }
+  const kv = createClient(SharedKvService, transport)
+  const api = createClient(DashboardService, transport)
+  const key = `sync.${crypto.randomUUID()}`
+  const heartbeat = `${key}.heartbeat`
+  const { revision } = await kv.setKey({ key, valueJson: '{"items":[120,"=SUM(A1)",null],"batch":{"ids":[9007199254740993]},"private":42}' }, auth)
+  const selections = [{ key, path: 'items[0]' }, { key, path: 'items', length: true },
+    { key, path: 'items[1]' }, { key, path: 'items[2]' }, { key, path: 'items[3]' },
+    { key, path: 'batch' }, { key, path: 'batch.ids' }, { key, path: 'batch.ids[0]' }]
+  const panels = [
+    { title: 'Heartbeat', chart: { kind: 'stat' }, source: { kind: 'kv_store', selections: [{ key: heartbeat }] },
+      display: { stat: { mappings: [{ value: true, show: { label: 'Healthy' } }], missing: { label: 'No heartbeat' } } } },
+    { title: 'Progress', chart: { kind: 'gauge' }, source: { kind: 'kv_store', selections: selections.slice(0, 1) } },
+    { title: 'Readings', chart: { kind: 'table' }, source: { kind: 'kv_store', selections } },
+  ].map(panel => ({ ...panel, id: crypto.randomUUID(), query: {} }))
+  const { dashboard } = await api.saveDashboard({ name: 'Current values', definitionJson: JSON.stringify({ version: 5, panels }) }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  const { dashboard: copy } = await api.duplicateDashboard({ sourceId: dashboard.id, name: 'Live copy' }, auth)
+  if (!copy) throw Error('Missing copy')
+  await page.goto('/dashboards')
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByText('Live copy', { exact: true })).toBeVisible()
+  await page.goto(`/dashboards/${copy.id}`)
+  const articles = page.getByRole('article')
+  await expect(articles.first()).toContainText('No heartbeat')
+  for (const article of await articles.all()) {
+    await article.getByLabel('Expand panel').click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
+  await articles.nth(1).getByRole('button', { name: 'View data', exact: true }).click()
+  await expect(page.getByRole('dialog').getByRole('cell', { name: '120', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await articles.last().getByRole('button', { name: 'View data', exact: true }).click()
+  for (const format of ['JSON', 'CSV']) {
+    const pending = page.waitForEvent('download')
+    await page.getByRole('dialog').getByRole('button', { name: format }).click()
+    const content = await readFile(await (await pending).path(), 'utf8')
+    expect(content).not.toContain('private')
+    expect(content.match(/9007199254740993/g)).toHaveLength(3)
+    if (format === 'CSV') expect(content).toContain("'=SUM(A1)")
+    else expect(JSON.parse(content)).toMatchObject({ rows: [
+      [key, 'items[0]', 'number', '120', 'present', expect.any(String), null],
+      [key, 'length(items)', 'number', '3', 'present', expect.any(String), null],
+      [key, 'items[1]', 'string', '=SUM(A1)', 'present', expect.any(String), null],
+      [key, 'items[2]', 'null', null, 'null', expect.any(String), null],
+      [key, 'items[3]', '', null, 'property_missing', expect.any(String), null],
+      [key, 'batch', 'object', '{"ids":[9007199254740993]}', 'present', expect.any(String), null],
+      [key, 'batch.ids', 'array', '[9007199254740993]', 'present', expect.any(String), null],
+      [key, 'batch.ids[0]', 'number', '9007199254740993', 'present', expect.any(String), null],
+    ] })
+  }
+  await page.keyboard.press('Escape')
+  const beat = { key: heartbeat, valueJson: 'true', ttlSeconds: 3 }
+  const first = await kv.setKey(beat, auth)
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
+  await refresh.click()
+  await expect(articles.first()).toContainText('Healthy')
+  const renewed = page.waitForResponse(r => r.url().endsWith('/QueryKvPanels'))
+  await kv.setKey({ ...beat, revision: first.revision, ttlSeconds: 6 }, auth)
+  await renewed
+  await expect(articles.first()).toContainText('Healthy')
+  await expect(articles.first()).toContainText('No heartbeat', { timeout: 10000 })
+  const again = await kv.setKey({ key: heartbeat, valueJson: 'true' }, auth)
+  await refresh.click()
+  await expect(articles.first()).toContainText('Healthy')
+  await kv.deleteKey({ key: heartbeat, revision: again.revision }, auth)
+  await refresh.click()
+  await expect(articles.first()).toContainText('No heartbeat')
+  await kv.deleteKey({ key, revision }, auth)
+  await api.deleteDashboard({ id: copy.id }, auth)
+  await api.deleteDashboard({ id: dashboard.id }, auth)
+})
+
 test('create, arrange and read Rich Text without a source or a query', async ({ page, baseURL, request }) => {
   const transport = createTestTransport(baseURL ?? '')
   const api = createClient(DashboardService, transport)
@@ -190,14 +441,22 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   const area = panelStarter('area')
   const stat = panelStarter('stat')
   const table = panelStarter('table')
+  stat.hide_header = false
   stat.title = 'Paid orders'
   area.title = 'Hourly revenue'
   table.title = 'Order times'
   table.width = 8
   stat.width = 4
   const allOrders = panelStarter('stat')
+  allOrders.hide_header = false
   allOrders.title = 'All orders'
   allOrders.source = { kind: 'internal_table', table_id: tableId }
+  allOrders.display.stat = { mappings: [{ value: 4, show: { label: 'Four orders' } }], thresholds: [] }
+  const kv = createClient(SharedKvService, createTestTransport(baseURL ?? ''))
+  const key = `current.${crypto.randomUUID()}`
+  const { revision } = await kv.setKey({ key, valueJson: '"00123"' }, auth)
+  const current = { id: crypto.randomUUID(), title: 'Current batch', chart: { kind: 'stat' }, query: {},
+    source: { kind: 'kv_store', selections: [{ key }] } }
   const panels = [area, stat, table]
   for (const panel of panels) {
     panel.source = { kind: 'internal_table', table_id: tableId }
@@ -211,9 +470,17 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   panels.push(allOrders)
   const range = { kind: 'custom', start: `${date}09:00:00.123456Z`, end: `${date}13:00:00Z` }
   const instructions = { ...richTextPanel(), text: 'Select a spike to inspect the orders.' }
-  const definitionJson = JSON.stringify({ version: 4, default_range: range, time_zone: 'UTC', panels: [...panels, instructions] })
+  const definitionJson = JSON.stringify({ version: 5, default_range: range, time_zone: 'UTC', panels: [...panels, instructions, current] })
   const { dashboard } = await api.saveDashboard({ name: 'Order activity', definitionJson }, auth)
   if (!dashboard) throw new Error('Dashboard missing')
+  const noOrders = { kind: 'custom', start: `${date}01:00:00Z`, end: `${date}02:00:00Z` }
+  for (const [measure, expected] of [[{ op: 'avg', column: id('Amount') }, null], [{ op: 'count_rows' }, '0']] as const) {
+    const preview = await api.previewPanel({
+      panelJson: JSON.stringify({ ...stat, query: { ...stat.query, measures: [measure] }, display: { stat: { null: { label: 'No orders' } } } }),
+      rangeJson: JSON.stringify(noOrders),
+    }, auth)
+    expect(JSON.parse(preview.outcome?.resultJson ?? '')).toMatchObject({ rows: [[expected]] })
+  }
   const accounts = createClient(AuthService, createTestTransport(baseURL ?? ''))
   for (const canRead of [true, false]) {
     const scopes = canRead ? ['dashboards:read', 'tables:read'] : ['dashboards:read']
@@ -244,7 +511,9 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
     }
   }
   const queries: string[] = []
+  let kvQueries = 0
   page.on('request', req => {
+    if (req.url().endsWith('DashboardService/QueryKvPanels')) kvQueries++
     if (req.url().endsWith('DashboardService/QueryPanel')) {
       const body = req.postDataBuffer()?.subarray(5) ?? new Uint8Array()
       queries.push(fromBinary(QueryPanelRequestSchema, body).panelId)
@@ -276,7 +545,9 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   await expect(filtered.locator('dd')).toHaveText('2')
   await expect(page.getByText(instructions.text)).toBeVisible()
   expect(queries.splice(0).sort()).toEqual(filteredIds)
-  await expect(page.getByRole('article').filter({ hasText: allOrders.title }).locator('dd')).toHaveText('4')
+  await expect(page.getByRole('article').filter({ hasText: allOrders.title }).locator('dd')).toHaveText('Four orders')
+  const batch = page.getByRole('article').filter({ hasText: current.title })
+  await expect(batch.locator('dd')).toHaveText('00123')
   expect(new URL(page.url()).searchParams.get('start')).toBe(`${date}10:00:00Z`)
   expect(new URL(page.url()).searchParams.get('end')).toBe(`${date}12:00:00Z`)
   const records = page.getByRole('article').filter({ hasText: table.title })
@@ -325,11 +596,17 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   await expect(filtered.locator('dd')).toHaveText('4')
   await expect(page.getByLabel('Range start')).toHaveAttribute('title', range.start)
   expect(new URL(page.url()).searchParams.get('start')).toBe(range.start)
+  await expect(batch.locator('dd')).toHaveText('00123')
+  expect(kvQueries).toBe(1)
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('article').filter({ hasText: allOrders.title }).getByLabel('Edit panel', { exact: true }).click()
+  await expect(page.getByRole('dialog').locator('dd')).toHaveText('Four orders')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
   await expect.poll(() => queries.slice().sort()).toEqual([...filteredIds, ...filteredIds, ...allIds].sort())
   await expect(page.getByText(instructions.text)).toBeVisible()
+  await kv.deleteKey({ key, revision }, auth)
 })
 
 test('all twelve panels render and export on a narrow screen', async ({ page, baseURL }, testInfo) => {
@@ -345,6 +622,7 @@ test('all twelve panels render and export on a narrow screen', async ({ page, ba
   const api = createClient(DashboardService, createTestTransport(baseURL ?? ''))
   const panels = (['stat', 'bar', 'line', 'area', 'pie', 'table', 'gauge', 'funnel', 'tree', 'treemap', 'parallel', 'radar'] as const).map((kind) => {
     const panel = panelStarter(kind)
+    delete panel.hide_header
     panel.title = `Orders by ${kind}`
     panel.source = { kind: 'internal_table', table_id: tableId }
     panel.query.time_column = id('Placed')
@@ -415,7 +693,304 @@ test('all twelve panels render and export on a narrow screen', async ({ page, ba
     await page.keyboard.press('Escape')
     await expect(dialog).not.toBeAttached()
   }
+  // Every visualization can share a single row on a wide dashboard.
+  await page.setViewportSize({ width: 1680, height: 900 })
+  const compact = await api.saveDashboard({
+    name: 'Compact channels', definitionJson: JSON.stringify({
+      version: 5, default_range: range, time_zone: 'UTC',
+      panels: panels.map(p => ({ ...p, width: 1, height: 'compact' })),
+    }),
+  }, auth)
+  await page.goto(`/dashboards/${compact.dashboard?.id}`)
+  const cards = page.getByRole('article')
+  await expect(cards.getByRole('button', { name: 'View data', exact: true })).toHaveCount(12)
+  await expect(cards.locator('[role="img"] svg')).toHaveCount(10)
+  await expect(cards.first().locator('dd')).toHaveText('4')
+  await expect(cards.locator('table')).toBeVisible()
+  expect(await cards.evaluateAll(elements => new Set(elements.map(el => el.getBoundingClientRect().top)).size)).toBe(1)
+  expect(await cards.evaluateAll(elements => elements.every(el => el.scrollWidth <= el.clientWidth))).toBe(true)
+  await cards.nth(2).getByLabel('Expand panel').click()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Select time range' })).toBeVisible()
+  await page.keyboard.press('Escape')
   expect(errors).toEqual([])
+})
+
+test('resize Rich Text and data panels in both directions and restore sizes after reload', async ({ page, baseURL }) => {
+  const { tableId, auth } = await tableFixture(page, baseURL, 'Compact panels', [['Status', Kind.TEXT]], [{ Status: 'OK' }])
+  await expect(page.getByRole('heading', { name: 'Compact panels' })).toBeVisible()
+  const api = createClient(DashboardService, createTestTransport(baseURL ?? ''))
+  const stat = panelStarter('stat')
+  stat.source = { kind: 'internal_table', table_id: tableId }
+  delete stat.hide_header
+  stat.width = 6
+  stat.height = 'medium'
+  const text = { ...richTextPanel(), title: 'Notes', text: 'Ready', width: 6 }
+  const { dashboard } = await api.saveDashboard({
+    name: 'Compact panels', definitionJson: JSON.stringify({ version: 4, panels: [text, stat, { ...stat, id: crypto.randomUUID(), width: 4 }] }),
+  }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/dashboards/${dashboard.id}?edit=1`)
+  const cards = page.getByRole('article')
+  const notes = cards.first()
+  await notes.getByRole('button', { name: '1', exact: true }).click()
+  await notes.getByLabel('Panel size and actions').click()
+  await page.getByRole('dialog', { name: 'Panel size and actions' }).getByRole('button', { name: 'Compact (80px)' }).click()
+  await page.keyboard.press('Escape')
+  const value = cards.nth(1)
+  await value.getByRole('button', { name: '2', exact: true }).click()
+  // The narrow header moves the resize handle when it collapses into a menu.
+  await expect(value.getByLabel('Panel size and actions')).toBeVisible()
+  const handle = value.getByLabel('Resize panel height')
+  await handle.hover()
+  const rect = await handle.boundingBox()
+  if (!rect) throw Error('Missing resize handle')
+  await page.mouse.move(rect.x + 10, rect.y + 4)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + 10, rect.y - 240, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => value.locator('.panel-body').evaluate(el => el.style.height)).toBe('80px')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(notes.getByLabel('Expand panel')).toBeVisible()
+  await page.reload()
+  await expect(value.locator('dd')).toHaveText('1')
+  // The shorter header gives the body extra room to align both lower edges.
+  await expect.poll(() => cards.evaluateAll(els => new Set(els.slice(0, 2).map(el => el.clientHeight)).size)).toBe(1)
+  expect(await cards.locator('.panel-body').evaluateAll(els => Math.min(...els.slice(0, 2).map(el => el.clientHeight)))).toBe(80)
+  expect(await cards.evaluateAll(els => els[1]!.clientHeight < els[2]!.clientHeight)).toBe(true)
+  const saved = await api.getDashboard({ id: dashboard.id }, auth)
+  expect(JSON.parse(saved.dashboard?.definitionJson ?? '')).toMatchObject({
+    version: 5, panels: [{ width: 1, height: 'compact' }, { width: 2, height_px: 80 }, { width: 4, height: 'medium' }],
+  })
+  await notes.getByLabel('Expand panel').click()
+  await expect(page.getByRole('dialog')).toContainText('Ready')
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(notes).toHaveCSS('grid-column-start', 'span 12')
+})
+
+test('give a panel its own row and align mixed headers when rows are shared', async ({ page, baseURL }) => {
+  const { tableId, auth } = await tableFixture(page, baseURL, 'Row layout', [['Status', Kind.TEXT]], [{ Status: 'OK' }])
+  await expect(page.getByRole('heading', { name: 'Row layout' })).toBeVisible()
+  const api = createClient(DashboardService, createTestTransport(baseURL ?? ''))
+  const stat = panelStarter('stat')
+  stat.source = { kind: 'internal_table', table_id: tableId }
+  stat.title = 'Total'
+  stat.width = 4
+  stat.height = 'compact'
+  const note = (title: string) => ({ ...richTextPanel(), title, description: 'Visible header', text: 'Ready', width: 4, height: 'compact' })
+  const panels = [note('First'), stat, note('Third'), note('Fourth')]
+  const { dashboard } = await api.saveDashboard({
+    name: 'Row layout', definitionJson: JSON.stringify({ version: 5, panels }),
+  }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await page.goto(`/dashboards/${dashboard.id}`)
+  const cards = page.getByRole('article')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  const edges = () => cards.evaluateAll(els => els.map(el => {
+    const { top, bottom, width, left } = el.getBoundingClientRect()
+    return { top, bottom, width, left }
+  }))
+  const aligned = async () => {
+    await expect(cards).toHaveCount(4)
+    await expect.poll(async () => new Set((await edges()).slice(0, 3).map(e => `${e.top}:${e.bottom}`)).size).toBe(1)
+  }
+  await expect(cards.nth(1).locator('dd')).toHaveText('1')
+  await aligned()
+  // Check a borderless card as well as a missing header and divider.
+  const borderless = await page.addStyleTag({ content: '.dashboard-grid article[aria-label="Total"] { border: none; }' })
+  await expect(cards.nth(1)).toHaveCSS('border-top-width', '0px')
+  await aligned()
+  await borderless.evaluate(el => { el.parentNode?.removeChild(el) })
+  await expect(cards.nth(1)).toHaveCSS('border-top-width', '1px')
+  const originalWidth = await cards.nth(1).evaluate(el => el.clientWidth)
+  await edit.click()
+  const rowTargets = page.getByText('Drop on own row', { exact: true })
+  const beginDrag = async (index: number) => {
+    const title = cards.nth(index).getByRole('heading')
+    await title.hover()
+    const box = await title.boundingBox()
+    if (!box) throw Error('Panel heading missing')
+    await page.mouse.down()
+    await page.mouse.move(box.x + 12, box.y + 32, { steps: 5 })
+    await expect(rowTargets.first()).toBeVisible()
+  }
+  const dropAt = async (index: number) => {
+    const target = await rowTargets.nth(index).boundingBox()
+    if (!target) throw Error('Row target missing')
+    await page.mouse.move(target.x + 5, target.y + 5, { steps: 5 })
+    await page.mouse.move(target.x + 10, target.y + 5)
+    await page.mouse.up()
+    await expect(rowTargets).toHaveCount(0)
+  }
+  await beginDrag(1)
+  await expect(rowTargets).toHaveCount(3)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(rowTargets).toHaveCount(0)
+  await expect(cards.locator('h2')).toHaveText(['First', 'Total', 'Third', 'Fourth'])
+  await beginDrag(1)
+  await dropAt(1)
+  await expect(cards.locator('h2')).toHaveText(['First', 'Third', 'Total', 'Fourth'])
+  await expect(cards.nth(2).getByRole('button', { name: 'Own row' })).toHaveAttribute('aria-pressed', 'true')
+  await save.click()
+  await expect(edit).toBeVisible()
+  await page.reload()
+  await expect(cards.nth(2).locator('dd')).toHaveText('1')
+  const [first, third, total, fourth] = await edges()
+  if (!first || !third || !total || !fourth) throw Error('Missing dashboard panels')
+  expect(first.top).toBe(third.top)
+  expect(total.top).toBeGreaterThan(first.bottom)
+  expect(fourth.top).toBeGreaterThan(total.bottom)
+  expect(total.left).toBe(first.left)
+  expect(await cards.nth(2).evaluate(el => el.clientHeight)).toBe(80)
+  expect(await cards.nth(2).evaluate(el => el.clientWidth)).toBe(originalWidth)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(async () => new Set((await edges()).map(e => e.top)).size).toBe(4)
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await edit.click()
+  // Join the isolated row from above using its empty space. The surrounding
+  // rows must stay separate even though all four panels are narrow.
+  await beginDrag(1)
+  const beside = await page.getByText('Place beside', { exact: true }).first().boundingBox()
+  if (!beside) throw Error('Missing space beside the panel')
+  await page.mouse.move(beside.x + 25, beside.y + 55, { steps: 5 })
+  await page.mouse.move(beside.x + 30, beside.y + 55)
+  await page.mouse.up()
+  await expect(cards.locator('h2')).toHaveText(['First', 'Total', 'Third', 'Fourth'])
+  await save.click()
+  await expect(edit).toBeVisible()
+  await page.reload()
+  await expect(cards.nth(1).locator('dd')).toHaveText('1')
+  const [above, left, right, below] = await edges()
+  if (!above || !left || !right || !below) throw Error('Missing shared row')
+  expect(left.top).toBeGreaterThan(above.bottom)
+  expect(right.top).toBe(left.top)
+  expect(right.left).toBeGreaterThan(left.left)
+  expect(below.top).toBeGreaterThan(right.bottom)
+  await edit.click()
+  // Move left and right within the new row, then back to the first row.
+  await cards.nth(2).getByRole('heading').dragTo(cards.nth(1), { targetPosition: { x: 25, y: 65 } })
+  await expect(cards.locator('h2')).toHaveText(['First', 'Third', 'Total', 'Fourth'])
+  await cards.nth(1).getByRole('heading').dragTo(cards.nth(2), { targetPosition: { x: 390, y: 65 } })
+  await expect(cards.locator('h2')).toHaveText(['First', 'Total', 'Third', 'Fourth'])
+  await cards.nth(2).getByRole('heading').dragTo(cards.first(), { targetPosition: { x: 390, y: 65 } })
+  await expect(cards.locator('h2')).toHaveText(['First', 'Third', 'Total', 'Fourth'])
+  await expect(cards.nth(2).getByRole('button', { name: 'Own row' })).toHaveAttribute('aria-pressed', 'true')
+  await beginDrag(0)
+  await dropAt(-1)
+  await expect(cards.locator('h2')).toHaveText(['Third', 'Total', 'Fourth', 'First'])
+  const own = cards.last().getByRole('button', { name: 'Own row' })
+  await expect(own).toHaveAttribute('aria-pressed', 'true')
+  await own.press('Space')
+  await expect(own).toHaveAttribute('aria-pressed', 'false')
+  await cards.nth(1).getByRole('heading').dragTo(cards.first())
+  await expect(cards.locator('h2')).toHaveText(['Total', 'Third', 'Fourth', 'First'])
+  await expect(cards.first().getByRole('button', { name: 'Own row' })).toHaveAttribute('aria-pressed', 'false')
+  await save.click()
+  await expect(edit).toBeVisible()
+  await page.reload()
+  await expect(cards.first().locator('dd')).toHaveText('1')
+  await aligned()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(cards.first().locator('.panel-body')).toHaveCSS('height', '80px')
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await aligned()
+  await api.deleteDashboard({ id: dashboard.id }, auth)
+})
+
+test('hidden headers leave only the reading or text and keep actions accessible', async ({ page, baseURL, browser }) => {
+  const { tableId, auth } = await tableFixture(page, baseURL, 'Header settings', [['Status', Kind.TEXT]], [{ Status: 'OK' }])
+  await expect(page.getByRole('heading', { name: 'Header settings' })).toBeVisible()
+  const transport = createTestTransport(baseURL ?? '')
+  const api = createClient(DashboardService, transport)
+  const kv = createClient(SharedKvService, transport)
+  const key = 'install_date'
+  const { revision } = await kv.setKey({ key, valueType: 'date', valueJson: '"2027-01-02"' }, auth)
+  const date = panelStarter('stat')
+  date.source = { kind: 'kv_store', selections: [{ key }] }
+  delete date.hide_header
+  date.query.measures = []
+  date.width = 1
+  date.height = 'compact'
+  date.description = 'Installation date'
+  const count = panelStarter('stat')
+  delete count.hide_header
+  count.source = { kind: 'internal_table', table_id: tableId }
+  count.width = 1
+  count.height = 'compact'
+  const note = { ...richTextPanel(), title: 'Runbook', text: 'Ready', width: 2, height: 'compact' }
+  const { dashboard } = await api.saveDashboard({
+    name: 'Header settings', definitionJson: JSON.stringify({ version: 5, panels: [date, count, note] }),
+  }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/dashboards/${dashboard.id}?edit=1`)
+  const cards = page.getByRole('article')
+  const first = cards.first()
+  await first.getByLabel('Edit panel', { exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('checkbox', { name: 'Hide panel header' }).check()
+  await expect(dialog.locator('dd')).toHaveText('2027-01-02')
+  await dialog.getByRole('button', { name: 'Apply panel' }).click()
+  await cards.nth(1).getByLabel('Panel size and actions').click()
+  await dialog.getByRole('button', { name: 'Hide panel header' }).click()
+  await page.keyboard.press('Escape')
+  await cards.last().getByLabel('Edit panel', { exact: true }).click()
+  await dialog.getByRole('checkbox', { name: 'Hide panel header' }).check()
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(cards.locator('h2')).toHaveCount(3)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(first.getByLabel('Edit panel', { exact: true })).toHaveCount(0)
+  await page.reload()
+  await page.mouse.move(0, 0)
+  await expect(first).toHaveAccessibleName('Single value')
+  await expect(first).toHaveAccessibleDescription('Installation date')
+  await expect(cards.locator('h2')).toHaveCount(0)
+  await expect(first).not.toContainText('Installation date')
+  await expect(first.locator('dt')).toHaveText('install_date')
+  await expect(first.locator('dd')).toHaveText('2027-01-02')
+  await expect(cards.nth(1).locator('dd')).toHaveText('1')
+  await expect(cards.last()).toContainText('Ready')
+  expect(await cards.evaluateAll(els => els.map(el => el.clientHeight))).toEqual([80, 80, 80])
+  const actions = first.getByRole('button', { name: 'Panel actions: Single value' })
+  await expect(actions).toHaveCSS('opacity', '0')
+  await first.hover()
+  await expect(actions).toHaveCSS('opacity', '1')
+  await actions.click()
+  await dialog.getByLabel('View data', { exact: true }).click()
+  await expect(dialog.getByRole('cell', { name: '2027-01-02' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.mouse.move(0, 0)
+  await actions.focus()
+  await expect(actions).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Enter')
+  await dialog.getByLabel('Expand panel').click()
+  await expect(dialog.getByRole('heading')).toHaveText('Single value')
+  await page.keyboard.press('Escape')
+  const touch = await browser.newContext({ hasTouch: true, viewport: { width: 390, height: 844 }, storageState: await page.context().storageState() })
+  try {
+    const mobile = await touch.newPage()
+    await mobile.goto(page.url())
+    const menu = mobile.getByRole('button', { name: 'Panel actions: Runbook' })
+    await expect(menu).toHaveCSS('opacity', '1')
+    await menu.tap()
+    await mobile.getByLabel('Expand panel').tap()
+    await expect(mobile.getByRole('dialog')).toContainText('Ready')
+  } finally {
+    await touch.close()
+  }
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await first.getByLabel('Edit panel', { exact: true }).click()
+  await dialog.getByRole('checkbox', { name: 'Hide panel header' }).uncheck()
+  await dialog.getByRole('button', { name: 'Apply panel' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(first.getByLabel('Expand panel')).toBeVisible()
+  await expect(first).toContainText('Installation date')
+  await api.deleteDashboard({ id: dashboard.id }, auth)
+  await kv.deleteKey({ key, revision }, auth)
 })
 
 test('expanded time chart selects each Berlin 02:00 independently on a long axis', async ({ page, baseURL, browser }) => {
@@ -425,6 +1000,7 @@ test('expanded time chart selects each Berlin 02:00 independently on a long axis
   const api = createClient(DashboardService, createTestTransport(baseURL ?? ''))
   const line = panelStarter('line')
   const stat = panelStarter('stat')
+  delete stat.hide_header
   const panels = [line, stat]
   for (const p of panels) {
     p.source = { kind: 'internal_table', table_id: tableId }
@@ -469,6 +1045,65 @@ test('expanded time chart selects each Berlin 02:00 independently on a long axis
   await expect(first.locator('option').nth(1)).toContainText('03:00:00 GMT+2')
   await page.getByText('Apply to dashboard').click()
   await expect(page).toHaveURL(/end=2026-03-29T01:00:00Z/)
+})
+
+test('Last value previews, saves and exports the text from the latest matching row', async ({ page, baseURL }) => {
+  const { tableId, id, auth } = await tableFixture(page, baseURL, 'Latest dispatch',
+    [['Code', Kind.TEXT], ['Sequence', Kind.INT], ['data', Kind.JSON]],
+    [{ Code: '00123', Sequence: 2, data: { value: '00123' } }, { Code: '99999', Sequence: 1, data: { value: '99999' } }])
+  await expect(page.getByRole('heading', { name: 'Latest dispatch' })).toBeVisible()
+  const api = createClient(DashboardService, createTestTransport(baseURL ?? ''))
+  const panel = panelStarter('stat')
+  panel.source = { kind: 'internal_table', table_id: tableId }
+  delete panel.hide_header
+  panel.display.decimals = 2
+  const { dashboard } = await api.saveDashboard({
+    name: 'Dispatch code', definitionJson: JSON.stringify({ version: 2, panels: [panel] }),
+  }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  await page.goto(`/dashboards/${dashboard.id}?edit=1`)
+  await page.getByLabel('Edit panel', { exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit panel' })
+  await dialog.getByLabel('Measure', { exact: true }).click()
+  await page.getByRole('option', { name: 'Last value' }).click()
+  await dialog.getByLabel('Measure column').click()
+  await page.getByRole('option', { name: /^Code/ }).click()
+  await expect(dialog.locator('dd')).toHaveText('99999')
+  await dialog.getByLabel('Order by', { exact: true }).click()
+  await page.getByRole('option', { name: /^Sequence/ }).click()
+  await expect(dialog.locator('dd')).toHaveText('00123')
+  await dialog.getByLabel('Measure column').click()
+  await page.getByRole('option', { name: /^data/ }).click()
+  await dialog.getByPlaceholder(/^JSON path,/).fill('value')
+  const caption = dialog.locator('dt')
+  await expect(caption).toHaveText("Last value of data ->> 'value'")
+  const label = dialog.getByLabel('Measure label')
+  await label.fill('Latest dispatch')
+  await expect(caption).toHaveText('Latest dispatch')
+  await label.clear()
+  await expect(caption).toHaveText("Last value of data ->> 'value'")
+  await label.fill('Dispatch number')
+  await expect(caption).toHaveText('Dispatch number')
+  await expect(dialog.locator('dd')).toHaveText('00123')
+  await dialog.getByRole('button', { name: 'Apply panel' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByLabel('Expand panel')).toBeVisible()
+  const saved = await api.getDashboard({ id: dashboard.id }, auth)
+  expect(JSON.parse(saved.dashboard?.definitionJson ?? '')).toMatchObject({
+    version: 5, panels: [{ query: {
+      measures: [{ op: 'last', column: id('data'), json_path: 'value', label: 'Dispatch number' }],
+      sort: [{ field: id('Sequence'), direction: 'desc' }],
+    } }],
+  })
+  await page.reload()
+  await expect(page.locator('article dt')).toHaveText('Dispatch number')
+  await expect(page.locator('article dd')).toHaveText('00123')
+  await page.getByRole('button', { name: 'View data', exact: true }).click()
+  const pending = page.waitForEvent('download')
+  await page.getByRole('dialog').getByRole('button', { name: 'JSON' }).click()
+  expect(JSON.parse(await readFile(await (await pending).path(), 'utf8'))).toMatchObject({
+    columns: [{ label: 'Dispatch number' }], rows: [['00123']],
+  })
 })
 
 test('validate previews and upgrade an existing dashboard on the first gauge save', async ({ page, baseURL, request }) => {
@@ -648,7 +1283,7 @@ test('choose a table by folder, group orders by hour of day and exclude a channe
 test.describe('database panel permissions', () => {
   const slug = 'dashboard-readers'
   releaseTestTenants(slug)
-  test('saved results are shared with operators, previews only with authors, both within one tenant', async ({ request, baseURL }) => {
+  test('saved results are shared with operators, previews only with authors, both within one tenant', async ({ page, request, baseURL }) => {
     const { E2E_POSTGRES, E2E_DATABASE_URL } = process.env
     if (!E2E_POSTGRES || !E2E_DATABASE_URL || !baseURL) throw Error('Missing isolated smoke stack')
     const transport = createTestTransport(baseURL)
@@ -672,10 +1307,16 @@ test.describe('database panel permissions', () => {
     if (!credential) throw Error('Missing credential')
     const stat = panelStarter('stat')
     stat.source = { kind: 'database', credential_id: credential.id, schema: 'public', table: 'dashboard_orders' }
+    stat.display.stat = { mappings: [], thresholds: [{ from: 50, show: { label: 'High', color: 'orange' } }] }
     const range = { kind: 'custom', start: '2026-06-01T10:00:00Z', end: '2026-06-01T12:00:00Z' }
     const note = { ...richTextPanel(), text: 'Read this before using the chart.' }
+    const heartbeat = {
+      id: crypto.randomUUID(), title: 'Heartbeat', chart: { kind: 'stat' }, query: {},
+      source: { kind: 'kv_store', selections: [{ key: 'heartbeat.erp' }] },
+      display: { stat: { missing: { label: 'No heartbeat' } } },
+    }
     const { dashboard } = await api.saveDashboard({
-      name: 'Orders', definitionJson: JSON.stringify({ version: 4, default_range: range, panels: [stat, note] }),
+      name: 'Orders', definitionJson: JSON.stringify({ version: 5, default_range: range, panels: [stat, note, heartbeat] }),
     }, auth)
     if (!dashboard) throw Error('Missing dashboard')
     const saved = await api.queryPanel({ dashboardId: dashboard.id, panelId: stat.id }, auth)
@@ -718,7 +1359,19 @@ test.describe('database panel permissions', () => {
       try {
         const read = await api.getDashboard({ id: dashboard.id }, options)
         expect(read.dashboard?.databasePanelsRedacted).toBe(role === 'viewer')
-        expect(JSON.parse(read.dashboard?.definitionJson ?? '')).toMatchObject({ panels: [expect.anything(), note] })
+        expect(JSON.parse(read.dashboard?.definitionJson ?? '')).toMatchObject({ panels: [expect.anything(), note, { title: 'Heartbeat' }] })
+        expect(read.dashboard?.kvPanelsRedacted).toBe(true)
+        expect(read.dashboard?.definitionJson).not.toContain('heartbeat.erp')
+        expect(read.dashboard?.definitionJson).not.toContain('No heartbeat')
+        const batch = { dashboardId: dashboard.id, panelIds: [heartbeat.id], expectedRevision: dashboard.revision }
+        await expect(api.queryKvPanels(batch, options)).rejects.toThrow(/permission_denied/)
+        expect((await api.queryKvPanels(batch, caller)).outcomes[0]?.status).toBe(PanelQueryStatus.READY)
+        if (role === 'editor') {
+          await expect(api.previewPanel({ panelJson: JSON.stringify(heartbeat) }, options)).rejects.toThrow(/permission_denied/)
+          await expect(api.duplicateDashboard({ sourceId: dashboard.id }, options)).rejects.toThrow(/permission_denied/)
+          await expect(api.saveDashboard({ id: dashboard.id, expectedRevision: dashboard.revision, name: 'Orders',
+            definitionJson: JSON.stringify({ version: 5, panels: [note] }) }, options)).rejects.toThrow(/permission_denied/)
+        }
         if (role === 'viewer') {
           await expect(api.saveDashboard({ name: 'Unauthorized', definitionJson: JSON.stringify({ version: 4, panels: [note] }) }, options)).rejects.toThrow(/permission_denied/)
         }
@@ -759,6 +1412,17 @@ test.describe('database panel permissions', () => {
         }
       }
     }
+    await page.goto(`/dashboards/${dashboard.id}`)
+    await page.getByLabel('Email', { exact: true }).fill('dashboard-editor@example.test')
+    await page.getByLabel('Password', { exact: true }).fill(password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    const databasePanel = page.getByRole('article').first()
+    await expect(databasePanel.locator('dd')).toHaveText(['58', 'High'])
+    await expect(page.getByText(note.text)).toBeVisible()
+    await expect(page.getByText('No heartbeat', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await databasePanel.getByLabel('Edit panel', { exact: true }).click()
+    await expect(page.getByRole('dialog').locator('dd')).toHaveText(['58', 'High'], { timeout: 15000 })
     await team.switchTenant({ tenantId: user.tenantId }, auth)
     const foreign = await accounts.issueApiToken({ name: 'Other tenant', scopes: ['dashboards:read', 'runs:read'] }, auth)
     try {

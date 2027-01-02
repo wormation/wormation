@@ -125,7 +125,7 @@ onMounted(() => { void load() })
           Dashboards
         </h1>
         <p class="text-sm text-muted-foreground">
-          Build charts and tables from Internal Tables and connected databases.
+          Monitor KV Store readings alongside charts from Internal Tables and connected databases.
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -194,7 +194,7 @@ onMounted(() => { void load() })
         No dashboards yet
       </p>
       <p class="mt-1 text-sm text-muted-foreground">
-        Create a dashboard to chart your Internal Tables or connected databases.
+        Create a dashboard with KV Store readings, Internal Tables or connected databases.
       </p>
       <Button
         v-if="auth.editor"

@@ -2,6 +2,7 @@ pub use chrono_tz::Tz;
 
 pub mod expression;
 pub mod json_path;
+pub mod kv;
 pub mod time;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +21,7 @@ pub use time::{
     offset_segments, parse_timezone, resolve_range, round_down_10s,
 };
 
-pub const DEFINITION_VERSION: u32 = 4;
+pub const DEFINITION_VERSION: u32 = 5;
 pub const MAX_RICH_TEXT_BYTES: usize = 32_768;
 pub const MAX_DASHBOARDS_PER_TENANT: i64 = 100;
 pub const MAX_PANELS_PER_DASHBOARD: usize = 24;
@@ -65,6 +66,13 @@ pub struct DashboardDefinition {
 }
 
 impl DashboardDefinition {
+    pub fn has_kv_panels(&self) -> bool {
+        self.panels
+            .iter()
+            .filter_map(DashboardPanel::data)
+            .any(|p| p.source.is_kv())
+    }
+
     pub fn has_database_panels(&self) -> bool {
         self.panels
             .iter()
@@ -90,11 +98,18 @@ pub struct PanelLayout {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    /// Hide the header on the dashboard while retaining the accessible title.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_header: bool,
+    /// Consecutive panels sharing this ID occupy a separate row at their saved widths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_id: Option<Uuid>,
+    /// Width in a twelve-column grid: 1, 2, 3, 4, 6, 8 or 12.
     #[serde(default = "default_width")]
     pub width: u8,
     #[serde(default)]
     pub height: PanelHeight,
-    /// Optional explicit height in pixels when resized directly in edit mode (180..=1000).
+    /// Optional explicit body height in pixels (80..=1000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_px: Option<u16>,
 }
@@ -130,10 +145,42 @@ impl TryFrom<Value> for DashboardPanel {
 
     fn try_from(mut value: Value) -> std::result::Result<Self, String> {
         let fields = value.as_object_mut().ok_or("expected a dashboard panel")?;
+        // Keep rows saved by the initial single-panel layout editor.
+        if fields.remove("own_row") == Some(Value::Bool(true))
+            && !fields.contains_key("row_id")
+            && let Some(id) = fields.get("id").cloned()
+        {
+            fields.insert("row_id".into(), id);
+        }
         match fields.remove("kind") {
             None => {
                 if fields.contains_key("text") {
                     return Err("data panels cannot contain text".into());
+                }
+                // Older relational definitions tolerate extra query fields. A KV
+                // query must be empty, including fields serde would otherwise drop.
+                if fields
+                    .get("source")
+                    .and_then(|s| s.get("kind"))
+                    .and_then(Value::as_str)
+                    == Some("kv_store")
+                    && let Some(query) = fields.get("query").and_then(Value::as_object)
+                    && query.keys().any(|key| {
+                        !matches!(
+                            key.as_str(),
+                            "columns"
+                                | "json_columns"
+                                | "dimensions"
+                                | "split_by"
+                                | "measures"
+                                | "filters"
+                                | "time_column"
+                                | "bucket"
+                                | "sort"
+                        )
+                    })
+                {
+                    return Err("KV Store requires an empty query".into());
                 }
                 serde_json::from_value::<Panel>(value)
                     .map(Self::from)
@@ -193,6 +240,7 @@ fn default_width() -> u8 {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelHeight {
+    Compact,
     Small,
     #[default]
     Medium,
@@ -200,8 +248,11 @@ pub enum PanelHeight {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PanelSource {
+    KvStore {
+        selections: Vec<kv::Selection>,
+    },
     InternalTable {
         table_id: Uuid,
     },
@@ -215,10 +266,13 @@ pub enum PanelSource {
 }
 
 impl PanelSource {
+    pub fn is_kv(&self) -> bool {
+        matches!(self, Self::KvStore { .. })
+    }
     pub fn credential_id(&self) -> Option<Uuid> {
         match self {
             Self::Database { credential_id, .. } => Some(*credential_id),
-            Self::InternalTable { .. } => None,
+            Self::InternalTable { .. } | Self::KvStore { .. } => None,
         }
     }
 
@@ -288,6 +342,8 @@ pub enum BarMode {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DisplayOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stat: Option<kv::StatOptions>,
     #[serde(default)]
     pub x_axis_label: String,
     #[serde(default)]
@@ -314,7 +370,7 @@ pub struct PanelQuery {
     /// Optional second column splitting a single measure into series (Bar/Line/Area).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_by: Option<String>,
-    /// Measures to compute (Count rows, Count distinct, Sum, Average, Min, Max).
+    /// Measures to compute. Last value is available for Single value only.
     #[serde(default)]
     pub measures: Vec<Measure>,
     /// Nested AND/OR filter tree with literal values only.
@@ -328,6 +384,21 @@ pub struct PanelQuery {
     pub bucket: BucketSize,
     #[serde(default)]
     pub sort: Vec<SortSpec>,
+}
+
+impl PanelQuery {
+    pub fn is_last(&self) -> bool {
+        matches!(self.measures.as_slice(), [m] if m.op == MeasureOp::Last)
+    }
+
+    /// Validated descending source columns. Internal Tables can fall back to row order.
+    pub fn last_order(&self) -> impl Iterator<Item = &str> {
+        self.sort.iter().map(|s| s.field.as_str()).chain(
+            self.time_column
+                .as_deref()
+                .filter(|s| self.sort.is_empty() && !s.trim().is_empty()),
+        )
+    }
 }
 
 impl Default for PanelQuery {
@@ -451,6 +522,7 @@ impl Measure {
             (MeasureOp::Avg, Some(col)) => format!("Avg of {col}"),
             (MeasureOp::Min, Some(col)) => format!("Min of {col}"),
             (MeasureOp::Max, Some(col)) => format!("Max of {col}"),
+            (MeasureOp::Last, Some(col)) => format!("Last value of {col}"),
             (_, None) => self.op.as_str().into(),
         }
     }
@@ -465,6 +537,8 @@ pub enum MeasureOp {
     Avg,
     Min,
     Max,
+    /// Single value only, ordered by source columns before projection.
+    Last,
 }
 
 impl MeasureOp {
@@ -476,6 +550,7 @@ impl MeasureOp {
             Self::Avg => "avg",
             Self::Min => "min",
             Self::Max => "max",
+            Self::Last => "last",
         }
     }
 
@@ -576,9 +651,11 @@ pub fn bucket_bounds(
         .collect()
 }
 
-/// Validated query result returned by both Internal Tables and Database runners.
+/// Shared query result for Internal Tables, connected databases and KV Store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueryResult {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kv: Vec<kv::Reading>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bucket_bounds: Vec<BucketBounds>,
     pub columns: Vec<ResultColumn>,
@@ -760,7 +837,20 @@ pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
     }
     let mut ids = BTreeSet::new();
     for panel in &def.panels {
-        let id = panel.layout().id;
+        let layout = panel.layout();
+        if def.version < 5
+            && (layout.hide_header
+                || layout.row_id.is_some()
+                || layout.width < 3
+                || layout.height == PanelHeight::Compact
+                || layout.height_px.is_some_and(|px| px < 180))
+        {
+            return Err(Error::Invalid(
+                "compact sizes, hidden headers and separate rows require dashboard version 5"
+                    .into(),
+            ));
+        }
+        let id = layout.id;
         if !ids.insert(id) {
             return Err(Error::Invalid(format!("duplicate panel id {id}")));
         }
@@ -781,6 +871,13 @@ pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
             }
             DashboardPanel::Data(panel) => panel,
         };
+        if def.version < 5
+            && (panel.source.is_kv() || panel.display.stat.is_some() || panel.query.is_last())
+        {
+            return Err(Error::Invalid(
+                "KV Store, Last value and Single value rules require dashboard version 5".into(),
+            ));
+        }
         if def.version < 2
             && !matches!(
                 panel.chart,
@@ -822,16 +919,16 @@ fn validate_layout(panel: &PanelLayout) -> Result<()> {
             "panel description allows at most 500 characters".into(),
         ));
     }
-    if !matches!(panel.width, 3 | 4 | 6 | 8 | 12) {
+    if !matches!(panel.width, 1..=4 | 6 | 8 | 12) {
         return Err(Error::Invalid(
-            "panel width must be 3, 4, 6, 8, or 12 columns".into(),
+            "panel width must be 1, 2, 3, 4, 6, 8, or 12 columns".into(),
         ));
     }
     if let Some(px) = panel.height_px
-        && !(180..=1000).contains(&px)
+        && !(80..=1000).contains(&px)
     {
         return Err(Error::Invalid(
-            "panel height must be between 180 and 1000 pixels".into(),
+            "panel height must be between 80 and 1000 pixels".into(),
         ));
     }
     Ok(())
@@ -844,7 +941,11 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
     {
         return Err(Error::Invalid("decimals must be between 0 and 10".into()));
     }
+    if let Some(stat) = &panel.display.stat {
+        stat.validate(panel)?;
+    }
     match &panel.source {
+        PanelSource::KvStore { selections } => return kv::validate(panel, selections),
         PanelSource::InternalTable { .. } => {}
         PanelSource::Database {
             schema,
@@ -896,6 +997,28 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
         }
     }
     for (idx, measure) in q.measures.iter().enumerate() {
+        if measure.op == MeasureOp::Last {
+            if !matches!(panel.chart, ChartConfig::Stat) || !q.is_last() {
+                return Err(Error::Invalid("Last value requires Single value".into()));
+            }
+            if q.sort.len() > 2
+                || q.sort.iter().any(|s| {
+                    s.field.trim().is_empty()
+                        || s.field.len() > 256
+                        || s.direction != SortDirection::Desc
+                })
+                || (q.sort.len() == 2 && q.sort[0].field == q.sort[1].field)
+            {
+                return Err(Error::Invalid(
+                    "Last value uses a descending order column and an optional distinct tie-breaker".into(),
+                ));
+            }
+            if panel.source.is_database() && q.last_order().next().is_none() {
+                return Err(Error::Invalid(
+                    "Choose an order column or time column for Last value".into(),
+                ));
+            }
+        }
         if let Some(path) = measure
             .json_path
             .as_deref()
@@ -954,9 +1077,9 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
                 || q.split_by.is_some()
                 || !q.columns.is_empty()
                 || !q.json_columns.is_empty()
-                || !q.sort.is_empty()
+                || (!q.sort.is_empty() && !q.is_last())
             {
-                return Err(Error::Invalid("single values and gauges require one measure without grouping, split, row columns or sorting".into()));
+                return Err(Error::Invalid("single values and gauges require one measure without grouping, split or row columns; only Last value supports sorting".into()));
             }
         }
         ChartConfig::Funnel
@@ -1156,6 +1279,8 @@ mod tests {
                 width: 6,
                 height: PanelHeight::Medium,
                 height_px: None,
+                hide_header: false,
+                row_id: None,
             },
             source: PanelSource::InternalTable {
                 table_id: Uuid::new_v4(),
@@ -1168,6 +1293,102 @@ mod tests {
             },
             display: DisplayOptions::default(),
         }
+    }
+
+    #[test]
+    fn compact_layout_is_shared_by_data_and_text_panels_in_v5() {
+        for content in [
+            serde_json::json!({"kind":"rich_text","text":"Hello"}),
+            serde_json::json!({
+                "source":{"kind":"internal_table","table_id":Uuid::new_v4()},
+                "chart":{"kind":"stat"},"query":{"measures":[{"op":"count_rows"}]}
+            }),
+        ] {
+            let mut panel = content;
+            panel["id"] = serde_json::json!(Uuid::new_v4());
+            panel["title"] = serde_json::json!("Orders");
+            for (field, setting) in [
+                ("hide_header", serde_json::json!(true)),
+                ("row_id", serde_json::json!(Uuid::new_v4())),
+            ] {
+                panel[field] = setting.clone();
+                let mut def: DashboardDefinition = serde_json::from_value(serde_json::json!({
+                    "version":4, "panels":[panel]
+                }))
+                .unwrap();
+                assert!(validate_dashboard(&def).is_err());
+                def.version = 5;
+                validate_dashboard(&def).unwrap();
+                assert_eq!(
+                    serde_json::to_value(&def).unwrap()["panels"][0][field],
+                    setting
+                );
+                panel.as_object_mut().unwrap().remove(field);
+            }
+            panel["own_row"] = serde_json::json!(true);
+            let legacy: DashboardPanel = serde_json::from_value(panel.clone()).unwrap();
+            assert_eq!(legacy.layout().row_id, Some(legacy.layout().id));
+            panel.as_object_mut().unwrap().remove("own_row");
+            for (width, height, px, valid) in [
+                (1, "medium", 180, true),
+                (2, "small", 1000, true),
+                (3, "compact", 200, true),
+                (6, "small", 80, true),
+                (0, "compact", 80, false),
+                (5, "medium", 180, false),
+                (12, "small", 79, false),
+                (1, "large", 1001, false),
+            ] {
+                panel["width"] = serde_json::json!(width);
+                panel["height"] = serde_json::json!(height);
+                panel["height_px"] = serde_json::json!(px);
+                let mut def: DashboardDefinition = serde_json::from_value(serde_json::json!({
+                    "version":4, "panels":[panel]
+                }))
+                .unwrap();
+                assert!(validate_dashboard(&def).is_err());
+                def.version = 5;
+                assert_eq!(validate_dashboard(&def).is_ok(), valid, "{panel}");
+            }
+        }
+    }
+
+    #[test]
+    fn last_value_requires_v5_and_unambiguous_order_settings() {
+        let mut panel = sample_panel(ChartConfig::Stat, vec![], vec![]);
+        panel.query = serde_json::from_value(serde_json::json!({
+            "measures":[{"op":"last","column":"status"}]
+        }))
+        .unwrap();
+        let mut def = DashboardDefinition {
+            version: 4,
+            default_range: TimeRange::Last7d,
+            time_zone: None,
+            panels: vec![panel.clone().into()],
+        };
+        assert!(validate_dashboard(&def).is_err());
+        def.version = 5;
+        validate_dashboard(&def).unwrap();
+        panel.source = PanelSource::Database {
+            credential_id: Uuid::new_v4(),
+            schema: "".into(),
+            table: "events".into(),
+            time_zone: None,
+        };
+        assert!(validate_panel(&panel).is_err());
+        panel.query.time_column = Some("created".into());
+        validate_panel(&panel).unwrap();
+        assert_eq!(panel.query.last_order().collect::<Vec<_>>(), ["created"]);
+        panel.query.sort = serde_json::from_value(serde_json::json!([
+            {"field":"created"}, {"field":"id"}
+        ]))
+        .unwrap();
+        validate_panel(&panel).unwrap();
+        panel.query.sort[1].direction = SortDirection::Asc;
+        assert!(validate_panel(&panel).is_err());
+        panel.query.sort.clear();
+        panel.chart = ChartConfig::Gauge { min: 0., max: 1. };
+        assert!(validate_panel(&panel).is_err());
     }
 
     #[test]
@@ -1566,6 +1787,8 @@ mod tests {
                         width: 6,
                         height: PanelHeight::Medium,
                         height_px: None,
+                        hide_header: false,
+                        row_id: None,
                     },
                     source: PanelSource::Database {
                         credential_id: cred,

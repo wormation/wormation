@@ -5,7 +5,7 @@ pub const MAX_JSON_PATH_LEN: usize = 256;
 const MAX_KEY_LEN: usize = 64;
 const MAX_INDEX: usize = 10_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum JsonSegment {
     Key(String),
     Index(usize),

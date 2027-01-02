@@ -16,10 +16,10 @@ export type TimeRange =
   | { kind: 'custom'; start: string; end: string }
 
 export type BucketSize = 'auto' | 'minute' | 'hour' | 'day' | 'week' | 'month'
-export type PanelHeight = 'small' | 'medium' | 'large'
-export type PanelWidth = 3 | 4 | 6 | 8 | 12
+export type PanelHeight = 'compact' | 'small' | 'medium' | 'large'
+export type PanelWidth = 1 | 2 | 3 | 4 | 6 | 8 | 12
 export type BarMode = 'grouped' | 'stacked'
-export type MeasureOp = 'count_rows' | 'count_distinct' | 'sum' | 'avg' | 'min' | 'max'
+export type MeasureOp = 'count_rows' | 'count_distinct' | 'sum' | 'avg' | 'min' | 'max' | 'last'
 export type DimensionKind = 'category' | 'time_bucket' | 'expression'
 export type SortDirection = 'asc' | 'desc'
 
@@ -36,6 +36,8 @@ interface PanelLayout {
   id: string
   title: string
   description: string
+  hide_header?: boolean
+  row_id?: string
   width: PanelWidth
   height: PanelHeight
   height_px?: number
@@ -56,6 +58,7 @@ export interface Panel extends PanelLayout {
 }
 
 export type PanelSource =
+  | { kind: 'kv_store'; selections: KvSelection[] }
   | { kind: 'internal_table'; table_id: string }
   | { kind: 'database'; credential_id: string; schema: string; table: string; time_zone?: string }
 
@@ -68,7 +71,38 @@ export type ChartConfig =
   | { kind: 'pie'; donut: boolean }
   | { kind: 'table'; page_size: number }
 
+export interface KvSelection {
+  key: string
+  path?: string
+  length?: boolean
+}
+
+export interface KvReading {
+  state: 'present' | 'null' | 'missing' | 'property_missing' | 'type_mismatch'
+  source_kind?: string
+  kind: string
+  updated_at: string | null
+  expires_at: string | null
+}
+
+export interface StatLabel {
+  label: string
+  color?: 'green' | 'orange' | 'red' | 'grey'
+}
+
+export interface StatOptions {
+  mappings: { value: string | number | boolean; show: StatLabel }[]
+  thresholds: { from: number; show: StatLabel }[]
+  base?: StatLabel
+  null?: StatLabel
+  missing?: StatLabel
+  property_missing?: StatLabel
+  date_format?: 'iso' | 'localized' | 'relative'
+  stale_seconds?: number
+}
+
 export interface DisplayOptions {
+  stat?: StatOptions
   x_axis_label: string
   y_axis_label: string
   unit: string
@@ -255,6 +289,7 @@ export interface OptionMeta {
 }
 
 export interface QueryResult {
+  kv?: KvReading[]
   bucket_bounds?: { start: string; end: string }[]
   columns: ResultColumn[]
   rows: unknown[][]
@@ -301,10 +336,11 @@ export const REFRESH_OPTIONS = [
   { value: 900, label: '15 min' },
 ] as const
 
-export const WIDTH_OPTIONS: PanelWidth[] = [3, 4, 6, 8, 12]
-export const MIN_PANEL_HEIGHT_PX = 180
+export const WIDTH_OPTIONS: PanelWidth[] = [1, 2, 3, 4, 6, 8, 12]
+export const MIN_PANEL_HEIGHT_PX = 80
 export const MAX_PANEL_HEIGHT_PX = 1000
 export const HEIGHT_OPTIONS: { value: PanelHeight; label: string; className: string; px: number }[] = [
+  { value: 'compact', label: 'Compact', className: 'h-20', px: MIN_PANEL_HEIGHT_PX },
   { value: 'small', label: 'Small', className: 'h-56', px: 224 },
   { value: 'medium', label: 'Medium', className: 'h-72', px: 288 },
   { value: 'large', label: 'Large', className: 'h-96', px: 384 },
@@ -351,6 +387,7 @@ export const MEASURE_OPS: { value: MeasureOp; label: string; needsColumn: boolea
   { value: 'avg', label: 'Average', needsColumn: true, needsNumeric: true },
   { value: 'min', label: 'Minimum', needsColumn: true, needsNumeric: false },
   { value: 'max', label: 'Maximum', needsColumn: true, needsNumeric: false },
+  { value: 'last', label: 'Last value', needsColumn: true, needsNumeric: false },
 ]
 
 export const NUMERIC_KINDS = new Set([
@@ -409,7 +446,10 @@ export function statValue(panel: Panel, result: QueryResult): string {
   const { decimals, unit } = panel.display
   let value = String(raw)
   // Round the decimal string for display without passing through binary floats.
-  if (decimals != null && Number.isInteger(decimals) && decimals >= 0 && decimals <= 10 && /^-?\d+(\.\d+)?$/.test(value)) {
+  const typed = panel.display.stat || panel.query.measures[0]?.op === 'last'
+  const round = result.kv ? result.kv[0]?.kind === 'number'
+    : !typed || NUMERIC_KINDS.has(result.columns[0]?.kind ?? '')
+  if (round && decimals != null && Number.isInteger(decimals) && decimals >= 0 && decimals <= 10 && /^-?\d+(\.\d+)?$/.test(value)) {
     const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
     const scaled = BigInt(whole + fraction.padEnd(decimals, '0').slice(0, decimals))
       + (Number(fraction[decimals]) >= 5 ? 1n : 0n)
@@ -517,6 +557,8 @@ export function chartThemeTokens(root: Element = document.documentElement) {
 
 export function widthSpanClass(width: number): string {
   switch (width) {
+    case 1: return 'panel-one md:col-span-3 col-span-12'
+    case 2: return 'lg:col-span-2 md:col-span-4 col-span-12'
     case 3: return 'lg:col-span-3 md:col-span-6 col-span-12'
     case 4: return 'lg:col-span-4 md:col-span-6 col-span-12'
     case 8: return 'lg:col-span-8 md:col-span-12 col-span-12'
@@ -623,6 +665,14 @@ function escapeCsvCell(value: unknown): string {
 }
 
 export function buildCsv(panel: Panel, result: QueryResult): string {
+  if (result.kv && panel.chart.kind !== 'table') {
+    const reading = result.kv[0]
+    return [
+      [result.columns[0]?.label, 'Type', 'State', 'Last update', 'Expiry'],
+      [formatExactValue(result.rows[0]?.[0] ?? '', result.columns[0], result.rows[0]?.[0] == null ? '' : panel.display.unit),
+        reading?.kind, reading?.state, reading?.updated_at, reading?.expires_at],
+    ].map(row => row.map(escapeCsvCell).join(',')).join('\r\n')
+  }
   const header = result.columns.map((c) => escapeCsvCell(c.label)).join(',')
   const lines = result.rows.map((row) =>
     result.columns
@@ -642,6 +692,7 @@ export function buildJson(result: QueryResult, page: number): string {
   return JSON.stringify({
     columns: result.columns.map(({ key, label, kind }) => ({ key, label, kind })),
     rows: result.rows,
+    kv: result.kv,
     time_zone: result.time_zone,
     resolved_range: range ? { start: range.start, end: range.end } : null,
     page,
@@ -672,6 +723,7 @@ export function panelStarter(kind: ChartConfig['kind']): Panel {
     base.title = 'Breakdown by category'
     base.chart = { kind: 'bar', horizontal: false, mode: 'grouped' }
   } else if (kind === 'stat' || kind === 'gauge') {
+    if (kind === 'stat') base.hide_header = true
     base.title = kind === 'stat' ? 'Single value' : 'Gauge'
     base.width = kind === 'stat' ? 3 : 4
     base.height = 'small'
