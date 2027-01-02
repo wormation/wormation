@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
-import { InternalColumnKind, TableService } from '../src/gen/wormation/v1/table_pb'
+import { InternalColumnKind, TableExportScope, TableService } from '../src/gen/wormation/v1/table_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 
 test('configure table icons, typed cell editors and archived options', async ({ page, baseURL }) => {
@@ -145,6 +145,13 @@ test('configure table icons, typed cell editors and archived options', async ({ 
   await save(dialog)
   await expect(cell('Status')).toContainText('Review requested')
   await expect(cell('Status')).toContainText('Archived')
+  const { schema: archived } = await api.getTable({ tableId }, auth)
+  let exported = ''
+  for await (const chunk of api.exportTableRows({
+    tableId, revision: archived?.table?.revision, scope: TableExportScope.ENTIRE_TABLE,
+  }, auth)) exported += new TextDecoder().decode(chunk.data)
+  expect(exported).toContain('needs_review')
+  expect(exported).not.toContain('Review requested')
   await expect(api.editRow({ tableId, change: { case: 'create', value: { valuesJson: { [status.id]: '"needs_review"' } } } }, auth))
     .rejects.toMatchObject({ code: Code.InvalidArgument })
   dialog = await editColumn('Status')

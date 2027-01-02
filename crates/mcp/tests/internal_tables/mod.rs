@@ -163,7 +163,9 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             .unwrap()
             .tools
             .iter()
-            .any(|t| t.name == "query_dashboard_kv_panels")
+            .any(
+                |t| t.name == "query_dashboard_kv_panels" || t.name == "export_internal_table_rows"
+            )
     );
     let redacted = limited
         .call_tool(tool("get_dashboard", json!({"id":dashboard_id})))
@@ -488,6 +490,43 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         .structured_content
         .unwrap();
     let sort = json!([{"column": column, "direction": "ascending"}]);
+    let export = json!({"table_id":table, "revision":2, "scope":"current_view",
+        "filters":grouped["query"]["filters"], "sort":sort});
+    let download = || tool("export_internal_table_rows", export.clone());
+    assert!(
+        advertised
+            .tools
+            .iter()
+            .any(|t| t.name == "export_internal_table_rows")
+    );
+    assert!(
+        limited
+            .call_tool(download())
+            .await
+            .tool_error()
+            .contains("tables:read")
+    );
+    assert!(
+        outsider
+            .call_tool(download())
+            .await
+            .tool_error()
+            .contains("unavailable")
+    );
+    let csv = reader
+        .call_tool(download())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(csv["count"], 2);
+    assert_eq!(
+        csv["csv"],
+        format!(
+            "{}\r\n7\r\n9223372036854775807\r\n",
+            schema["schema"]["columns"][0]["key"].as_str().unwrap()
+        )
+    );
     let mut sorted = json!({"table_id": table, "query": {"limit": 1, "sort": sort}});
     for (expected, more) in [(&lower, true), (&created, false)] {
         let page = reader

@@ -47,12 +47,7 @@ impl<'a> Records<'a> {
         if source.csv.len() > 10 * 1024 * 1024 {
             return Err(Error::Limit("CSV files cannot exceed 10 MiB"));
         }
-        let delimiter = match source.delimiter.as_str() {
-            "" | "," => b',',
-            ";" => b';',
-            "\t" => b'\t',
-            _ => return Err(Error::Invalid("choose comma, semicolon or tab".into())),
-        };
+        let delimiter = super::csv_delimiter(&source.delimiter)?;
         Ok(Self {
             rest: source.csv.strip_prefix('\u{feff}').unwrap_or(&source.csv),
             delimiter,

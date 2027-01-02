@@ -23,7 +23,9 @@ pub use indexes::{IndexMode, unique_conflicts};
 pub use rows::{
     Row, RowPage, edit_rows, get_row, link_labels, list_rows, row_exists, validate_filter_fields,
 };
-pub use rows::{append_batch, existing_ids, validate_create_size};
+pub use rows::{
+    append_batch, existing_ids, list_rows_with_context, stream_rows, validate_create_size,
+};
 pub use settings::{CheckboxGlyph, ColorSwatch, FieldSettings, RatingGlyph, SelectOption};
 pub use values::{Kind, validate_temporal, value as validate_cell};
 pub use views::{View, ViewEdit, edit_view, list_views};

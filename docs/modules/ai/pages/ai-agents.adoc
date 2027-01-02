@@ -588,7 +588,7 @@ to manual API tokens.
 |`runs:execute` |Queue, retry or cancel runs. Draft runs also require `flows:write`. Allows `POST /hooks/\{flow_id}` for an enabled flow.
 |`runs:read` |Read execution history, statuses, retained data and traces.
 |`credentials:read` |Read credential names, IDs and types. Secret values stay private.
-|`tables:read` |Read internal tables, rows and saved views.
+|`tables:read` |Read internal tables, rows and saved views. Use `export_internal_table_rows` to xref:development:internal-tables.adoc#export-csv[export CSV pages].
 |`tables:write` |Create, edit and delete rows. Use `preview_internal_table_import` and `import_internal_table_rows` to xref:development:internal-tables.adoc[validate and append CSV rows].
 |`tables:manage` |Change table schemas.
 |`kv:read` |Read the tenant's shared keys and JSON values.

@@ -3,6 +3,7 @@ syntax = "proto3";
 package wormation.v1;
 
 service TableService {
+  rpc ExportTableRows(ExportTableRowsRequest) returns (stream ExportTableRowsResponse);
   rpc PreviewTableImport(PreviewTableImportRequest) returns (PreviewTableImportResponse);
   rpc ImportTableRows(ImportTableRowsRequest) returns (ImportTableRowsResponse);
   rpc ListTables(ListTablesRequest) returns (ListTablesResponse);
@@ -20,6 +21,33 @@ service TableService {
   rpc EditView(EditViewRequest) returns (EditViewResponse);
   rpc ListFilterViews(ListFilterViewsRequest) returns (ListFilterViewsResponse);
   rpc CreateFilterView(CreateFilterViewRequest) returns (CreateFilterViewResponse);
+}
+
+enum TableExportScope {
+  TABLE_EXPORT_SCOPE_UNSPECIFIED = 0;
+  TABLE_EXPORT_SCOPE_CURRENT_VIEW = 1;
+  TABLE_EXPORT_SCOPE_ENTIRE_TABLE = 2;
+}
+
+message ExportTableRowsRequest {
+  string table_id = 1;
+  int32 revision = 2;
+  TableExportScope scope = 3;
+  // Current view only. Supply either flat filters or a group.
+  repeated InternalRowFilter filters = 4;
+  InternalRowFilterGroup filter_group = 5;
+  repeated InternalRowSort sort = 6;
+  string delimiter = 7;
+  // Disable formula protection for trusted data interchange.
+  bool raw_text = 8;
+}
+
+message ExportTableRowsResponse {
+  // Each chunk contains complete CSV records. The header does not count as a row.
+  bytes data = 1;
+  uint32 rows = 2;
+  // Only the final message has this field. Its data is empty and rows is the total.
+  optional uint64 total_bytes = 3;
 }
 
 message TableImport {

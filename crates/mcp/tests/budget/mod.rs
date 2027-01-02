@@ -303,6 +303,33 @@ async fn every_result_fits_and_continues(pool: PgPool) {
         check("edit_internal_row", &saved);
         assert_ne!(saved.is_error, Some(true), "{saved:?}");
     }
+    let export = parts(
+        &client,
+        "export_internal_table_rows",
+        json!({
+            "table_id":table, "revision":2, "scope":"entire_table"
+        }),
+    )
+    .await;
+    let csv: String = export
+        .iter()
+        .filter_map(|part| part["csv"].as_str())
+        .collect();
+    assert_eq!(
+        csv,
+        format!(
+            "{}\r\n\"{}\"\r\nshort\r\n",
+            schema["schema"]["columns"][0]["key"].as_str().unwrap(),
+            body.replace('"', "\"\"")
+        )
+    );
+    assert_eq!(
+        export
+            .iter()
+            .filter_map(|part| part["count"].as_u64())
+            .sum::<u64>(),
+        2
+    );
     let rows = parts(&client, "list_internal_rows", json!({"table_id":table})).await;
     let text: String = rows
         .iter()

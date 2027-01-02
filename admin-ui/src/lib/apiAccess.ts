@@ -42,7 +42,7 @@ export const scopeDescriptions: Record<string, string> = {
   'runs:read': 'Read execution history, statuses, node data and traces.',
   'runs:execute': 'Start, retry and cancel runs, including webhook calls.',
   'credentials:read': 'List credential names, IDs and types (never secrets).',
-  'tables:read': 'Read internal tables, rows and saved views.',
+  'tables:read': 'Read internal tables and saved views, and read or export rows.',
   'kv:read': 'Read shared key-value entries.',
   'kv:write': 'Change shared key-value entries. Requires kv:read.',
   'environment-variables:write': 'Add, edit and remove variables in registered, unprotected environments.',

@@ -148,6 +148,7 @@ reviewed_tools! {
         | "get_internal_table"
         | "list_internal_table_folders"
         | "list_internal_rows"
+        | "export_internal_table_rows"
         | "list_internal_table_views"
         | "get_internal_row" => ("Tables", vec![TablesRead]),
         "preview_internal_table_import"

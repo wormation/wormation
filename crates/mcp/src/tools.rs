@@ -3377,6 +3377,27 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Export CSV with column keys. Choose entire_table in append order or current_view with optional filters and sort. Delimiter: comma (default), semicolon or tab. Only set raw_text for trusted data. Append csv text across live pages, repeating the arguments with cursor from next_cursor until absent. Restart if changed.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn export_internal_table_rows(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::internal_tables::export::Request>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::TablesRead)?;
+        let page = wormation_app::internal_tables::export::page(
+            &self.pool,
+            tenant,
+            input,
+            budget::PAGE_BYTES,
+        )
+        .await
+        .map_err(table_error)?;
+        output(json!(page))
+    }
+
+    #[tool(
         description = "List saved views of an internal table with their filters and sort. Use next_offset to continue.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]

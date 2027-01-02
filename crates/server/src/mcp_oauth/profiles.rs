@@ -52,6 +52,7 @@ const TABLES: &[&str] = &[
     "get_internal_table",
     "list_internal_table_views",
     "list_internal_rows",
+    "export_internal_table_rows",
     "get_internal_row",
 ];
 
@@ -97,7 +98,7 @@ pub(super) fn profiles(tools: &[ManagementTool]) -> Vec<Profile<'_>> {
         ),
         (
             "Inspect tables",
-            "Read table schemas, folders, saved views and row data.",
+            "Read table schemas, folders and saved views, and read or export rows.",
             TABLES.to_vec(),
         ),
         (
@@ -132,7 +133,7 @@ mod tests {
         let mut tools = wormation_mcp::management_tools();
         assert_eq!(
             tools.len(),
-            164,
+            165,
             "Review each changed tool for inclusion in the six narrower profiles before updating the catalogue count"
         );
         for publish in [Scope::FlowsWrite, Scope::Admin] {
@@ -143,7 +144,7 @@ mod tests {
                 .scopes = vec![publish];
             let profiles = profiles(&tools);
             assert_eq!(profiles.len(), 7);
-            for (p, count) in profiles.iter().zip([18, 22, 8, 34, 21, 8, tools.len()]) {
+            for (p, count) in profiles.iter().zip([18, 22, 8, 34, 21, 9, tools.len()]) {
                 assert_eq!(p.tools.len(), count, "{}", p.name);
                 assert_eq!(
                     p.tools.contains(&"list_schedules"),

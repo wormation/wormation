@@ -45,6 +45,7 @@ impl RowPage {
             fingerprint: self.fingerprint,
             after: (row.row_position, row.id),
             keys: row.sort_keys.clone(),
+            revision: None,
         }
         .encode()
     }
@@ -162,17 +163,23 @@ struct Cursor {
     // Absent without a sort, so cursors from earlier versions stay valid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keys: Vec<Option<String>>,
+    // A compact export cursor can look up large sort keys on the next call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<i32>,
 }
 
 impl Cursor {
-    fn decode(encoded: &str, fingerprint: [u8; 32], levels: usize) -> Result<Self> {
+    fn decode(encoded: &str, fingerprint: [u8; 32], levels: usize, compact: bool) -> Result<Self> {
         // Three 256-character text values fit in 8 KiB, including escapes.
         let limit = if levels == 0 { 512 } else { 8192 };
         if encoded.len() <= limit
             && let Ok(raw) = URL_SAFE_NO_PAD.decode(encoded)
             && let Ok(cursor) = serde_json::from_slice::<Self>(&raw)
             && cursor.fingerprint == fingerprint
-            && cursor.keys.len() == levels
+            && match cursor.revision {
+                Some(_) => compact && levels > 0 && cursor.keys.is_empty(),
+                None => cursor.keys.len() == levels,
+            }
         {
             return Ok(cursor);
         }
@@ -310,12 +317,54 @@ pub async fn row_exists(
         > 0)
 }
 
+/// A single statement keeps the result consistent even while writers change
+/// the sort order. Await the consumer before reading more from PostgreSQL.
+pub async fn stream_rows<F: Future<Output = Result<()>> + Send>(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    schema: &Schema,
+    filters: &Filters,
+    order: &[super::Sort],
+    mut consume: impl FnMut(Row) -> F + Send,
+) -> Result<()> {
+    let filters = checked_filters(schema, filters)?;
+    let levels = sort::check(order, schema)?;
+    let fields = row_fields(&schema.columns);
+    let mut query = QueryBuilder::new(format!(
+        "SELECT {fields} FROM {} WHERE tenant_id = ",
+        schema.relation
+    ));
+    query.push_bind(tenant);
+    apply_filters(&mut query, schema, &filters)?;
+    sort::push_order(&mut query, &levels);
+    let mut records = query
+        .build_query_as::<Row>()
+        .persistent(false)
+        .fetch(&mut **tx);
+    while let Some(row) = records.try_next().await? {
+        consume(row).await?;
+    }
+    Ok(())
+}
+
 pub async fn list_rows(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,
     schema: &Schema,
     input: &RowQuery,
     byte_limit: usize,
+) -> Result<RowPage> {
+    list_rows_with_context(tx, tenant, schema, input, byte_limit, &[]).await
+}
+
+/// Keep regular cursors stable and bind CSV pages to their output options.
+pub async fn list_rows_with_context(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    schema: &Schema,
+    input: &RowQuery,
+    byte_limit: usize,
+    cursor_context: &[u8],
 ) -> Result<RowPage> {
     let limit = input.limit.unwrap_or(50);
     if !(1..=ROW_LIMIT).contains(&limit) {
@@ -351,12 +400,36 @@ pub async fn list_rows(
     if !levels.is_empty() {
         identity.extend(serde_json::to_vec(&input.sort).expect("sort serializes"));
     }
+    identity.extend_from_slice(cursor_context);
     let fingerprint: [u8; 32] = Sha256::digest(identity).into();
-    let after = input
+    let compact = !cursor_context.is_empty();
+    let mut after = input
         .cursor
         .as_deref()
-        .map(|cursor| Cursor::decode(cursor, fingerprint, levels.len()))
+        .map(|cursor| Cursor::decode(cursor, fingerprint, levels.len(), compact))
         .transpose()?;
+    if let Some(cursor) = &mut after
+        && let Some(revision) = cursor.revision
+    {
+        let mut lookup = QueryBuilder::new("SELECT id");
+        sort::select_keys(&mut lookup, &levels);
+        lookup
+            .push(format!(" FROM {} WHERE tenant_id = ", schema.relation))
+            .push_bind(tenant)
+            .push(" AND id = ")
+            .push_bind(cursor.after.1)
+            .push(" AND revision = ")
+            .push_bind(revision);
+        let (_, keys): (Uuid, Vec<Option<String>>) = lookup
+            .build_query_as()
+            .persistent(false)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(|| {
+                Error::Conflict("the last exported row changed; restart paging".into())
+            })?;
+        cursor.keys = keys;
+    }
     let fields = row_fields(&schema.columns);
     let mut query = QueryBuilder::new(format!("SELECT {fields}"));
     sort::select_keys(&mut query, &levels);
@@ -409,8 +482,21 @@ pub async fn list_rows(
         next_cursor: None,
         fingerprint,
     };
-    if has_more {
-        page.next_cursor = page.rows.last().map(|row| page.cursor_after(row));
+    if has_more && let Some(row) = page.rows.last() {
+        let next = page.cursor_after(row);
+        // MCP may wrap the native cursor in a hex-encoded continuation for a
+        // split cell. Leave space for both cursors and the response envelope.
+        page.next_cursor = Some(if compact && next.len() > 2048 {
+            Cursor {
+                fingerprint,
+                after: (row.row_position, row.id),
+                keys: Vec::new(),
+                revision: Some(row.revision),
+            }
+            .encode()
+        } else {
+            next
+        });
     }
     Ok(page)
 }

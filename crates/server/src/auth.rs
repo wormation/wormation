@@ -285,6 +285,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.TableService/GetTable"
         | "/wormation.v1.TableService/ListRows"
         | "/wormation.v1.TableService/ListRowsWithFilterGroup"
+        | "/wormation.v1.TableService/ExportTableRows"
         | "/wormation.v1.TableService/ListFilterViews"
         | "/wormation.v1.TableService/GetRow"
         | "/wormation.v1.TableService/ListViews" => scoped(Scope::TablesRead),

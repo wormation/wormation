@@ -22,6 +22,7 @@ import TableContactAction from '@/tables/TableContactAction.vue'
 import { InternalIndexMode as Mode } from '@/gen/wormation/v1/table_pb'
 import TableGridCellEditor from '@/tables/TableGridCellEditor.vue'
 import TableIcon from '@/tables/TableIcon.vue'
+import TableExportDialog from '@/tables/TableExportDialog.vue'
 import TableImportDialog from '@/tables/TableImportDialog.vue'
 import TableQuickFilter from '@/tables/TableQuickFilter.vue'
 import TableRowDialog from '@/tables/TableRowDialog.vue'
@@ -39,6 +40,7 @@ type CellAddress = { row: string; column: string }
 type CellDestination = CellAddress | 'before' | 'after' | 'new'
 const schemaAction = ref<SchemaAction>()
 const importing = ref(false)
+const exporting = ref(false)
 const rowDetail = ref<InternalRow>()
 const addingRecord = ref(false)
 const activeCell = shallowRef<CellAddress>()
@@ -75,6 +77,7 @@ const sorting = ref(false)
 let appliedPage: { filters: GridFilters; sort: InternalRowSort[]; response: Awaited<ReturnType<typeof fetchRows>> } | undefined
 const views = ref<InternalTableView[]>([])
 const viewsLoading = ref(true)
+const deletingView = ref(false)
 const viewsError = ref('')
 const viewsRequest = ref(0)
 const saveViewFilters = shallowRef<GridFilters>()
@@ -125,6 +128,7 @@ watch([() => props.id, () => auth.user?.tenantId, reloadSchema], async ([id, ten
   onCleanup(() => abort.abort())
   schema.value = undefined
   importing.value = false
+  exporting.value = false
   schemaAction.value = undefined
   rowDetail.value = undefined
   addingRecord.value = false
@@ -181,6 +185,7 @@ function resetView() {
 }
 
 watch([viewId, () => selectedView.value?.id], () => {
+  exporting.value = false
   closeFilterDraft()
   rows.value = []
   next.value = ''
@@ -384,6 +389,7 @@ async function removeView(view: InternalTableView) {
     confirmLabel: 'Delete view',
     destructive: true,
   }) || table !== tableId.value || tenant !== auth.user?.tenantId) return
+  deletingView.value = true
   try {
     await tableClient.editView({ tableId: table, change: { case: 'deleteViewId', value: view.id } })
     if (table !== tableId.value || tenant !== auth.user?.tenantId) return
@@ -392,11 +398,15 @@ async function removeView(view: InternalTableView) {
   } catch (failure) {
     notifyError('Could not delete the table view', { error: failure })
   } finally {
+    deletingView.value = false
     if (table === tableId.value && tenant === auth.user?.tenantId) viewsRequest.value++
   }
 }
 
 const canEditCell = computed(() => !loadingRows.value && !deleting.value && !rowCreation.value && !applyingFilters.value)
+const canExport = computed(() => canEditCell.value && !gridLocked.value && !loadingSchema.value
+  && !viewsLoading.value && !deletingView.value && !viewError.value && !rowsError.value && !!schema.value?.columns.length)
+watch(canExport, available => { if (!available) exporting.value = false })
 
 function cellValue(row: InternalRow, column: InternalColumn) {
   const encoded = row.valuesJson[column.id]
@@ -771,6 +781,28 @@ async function removeRow(row: InternalRow) {
           >
             Import CSV
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            :disabled="!canExport"
+            :title="!schema.columns.length ? 'Add a column before exporting' : undefined"
+            @click="exporting = true"
+          >
+            Export CSV
+          </Button>
+          <span
+            v-if="!schema.columns.length"
+            class="text-xs text-muted-foreground"
+          >
+            CSV export requires at least one column.
+          </span>
+          <TableExportDialog
+            v-if="exporting && canExport"
+            :table="schema.table"
+            :filters="filters"
+            :sort="activeSort"
+            @close="exporting = false"
+          />
           <TableImportDialog
             v-if="importing && auth.editor"
             :key="`${schema.table.id}:${schema.table.revision}`"

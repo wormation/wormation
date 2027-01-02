@@ -1,7 +1,7 @@
 import type { GuideArticle } from '../topics'
 
 export default {
-  intro: 'Read and edit rows in the grid, follow links to other tables, and save filters and sorting as views your team can reopen.',
+  intro: 'Read and edit rows, import and export CSV files, follow links to other tables, and save filters and sorting as views your team can reopen.',
   sections: [
     {
       title: 'Import CSV rows',
@@ -10,6 +10,17 @@ export default {
         'Choose Import CSV beside Add row. Select a UTF-8 file with column headers, up to 10,000 records, 64 columns and 10 MiB. Choose comma, semicolon or tab.',
         'Check the suggested columns. Assign each header to a different column or choose Ignore. Empty fields leave cells unset. Choose Preview to check all rows and see the first ten.',
         'Correct errors before importing. Unique columns reject duplicates within the file or against existing rows. Import appends all rows together. Active filters may hide them. If the connection drops, check the table before retrying.',
+      ],
+    },
+    {
+      title: 'Export CSV rows',
+      id: 'export-csv',
+      steps: [
+        'Finish editing and choose Export CSV. Check the folder and table name. Viewers can also export. A table needs at least one column.',
+        'Keep Current view to download every matching row across all pages in the current sort order, including unsaved changes to filters and sorting. Entire table downloads all rows in the order they were added. Your view stays open.',
+        'Choose comma, semicolon or tab. Keep Protect spreadsheet formulas on for spreadsheets. It prefixes risky text such as +49 with an apostrophe. Turn it off only for trusted data that needs the original text.',
+        'Choose Download CSV. Cancel stops the transfer. If the file exceeds 128 MiB and the browser has no save picker, narrow the filters or use a browser with a file save picker.',
+        'Headers use column keys. Links use row IDs and choices use option keys. No matches produces just the header. On import, empty text and unset cells both become unset. Check the import limits, active choices and unique columns before re-importing.',
       ],
     },
     {

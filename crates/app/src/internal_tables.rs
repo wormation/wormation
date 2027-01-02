@@ -1,6 +1,16 @@
 use std::collections::{BTreeMap, HashSet};
 
+pub mod export;
 pub mod import;
+
+fn csv_delimiter(value: &str) -> Result<u8> {
+    match value {
+        "" | "," => Ok(b','),
+        ";" => Ok(b';'),
+        "\t" => Ok(b'\t'),
+        _ => Err(Error::Invalid("choose comma, semicolon or tab".into())),
+    }
+}
 
 use serde::Serialize;
 use wormation_db::{PgPool, Uuid, internal_tables as store};

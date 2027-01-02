@@ -1,19 +1,10 @@
-import { createClient } from '@connectrpc/connect'
-import { expect, test } from '@playwright/test'
-import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { InternalColumnKind, TableService } from '../src/gen/wormation/v1/table_pb'
-import { createTestTransport } from './transport'
+import { expect } from '@playwright/test'
+import { InternalColumnKind } from '../src/gen/wormation/v1/table_pb'
+import { test } from './csv-table'
 
-test('map, preview and append CSV rows across batches', async ({ page, baseURL }) => {
-  if (!baseURL) throw new Error('Missing test URL')
-  const transport = createTestTransport(baseURL)
-  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
-  const { token } = await createClient(AuthService, transport).login(account)
-  const auth = { headers: { Authorization: `Bearer ${token}` } }
-  const api = createClient(TableService, transport)
-  const created = await api.editTable({ change: { case: 'createName', value: 'CSV customers' } }, auth)
-  const table = created.schema?.table
-  if (!table) throw new Error('Missing table')
+test('map, preview and append CSV rows across batches', async ({ page, csvTable }) => {
+  const { api, auth, account } = csvTable
+  const table = await csvTable.create('CSV customers')
   await api.editTable({
     tableId: table.id, revision: table.revision,
     change: { case: 'addColumn', value: { name: 'Customer', kind: InternalColumnKind.TEXT } },
@@ -43,15 +34,9 @@ test('map, preview and append CSV rows across batches', async ({ page, baseURL }
   await expect(page.getByText('Customer, 0', { exact: true })).toBeVisible()
 })
 
-test('CSV preview and stored types agree for reordered headers and empty fields', async ({ baseURL }) => {
-  if (!baseURL) throw new Error('Missing test URL')
-  const transport = createTestTransport(baseURL)
-  const { token } = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
-  const auth = { headers: { Authorization: `Bearer ${token}` } }
-  const api = createClient(TableService, transport)
-  const created = await api.editTable({ change: { case: 'createName', value: 'Typed CSV' } }, auth)
-  const table = created.schema?.table
-  if (!table) throw new Error('Missing table')
+test('CSV preview and stored types agree for reordered headers and empty fields', async ({ csvTable }) => {
+  const { api, auth } = csvTable
+  const table = await csvTable.create('Typed CSV')
   let revision = table.revision
   const columns = {
     Code: InternalColumnKind.TEXT,

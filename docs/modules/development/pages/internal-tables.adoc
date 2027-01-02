@@ -300,6 +300,81 @@ destination column UUID or `"ignore"` per header in file order. Review `errors`
 (up to 20; `truncated` signals more). Submit the same mapped input to append
 and receive `count`. Never automatically retry a commit.
 
+[[export-csv]]
+== Export CSV rows
+
+Anyone with `tables:read`, including a viewer, can download data from a table
+with at least one column. Finish editing, choose *Export CSV* and check the
+folder and table name.
+
+* *Current view* downloads all matching rows across all pages, with the
+  applied filters and sort. This includes changes since you saved the view.
+* *Entire table* downloads every row in append order. The grid keeps its
+  current page, filters and sort in either case.
+
+Choose comma, semicolon or tab, then *Download CSV*. The progress indicator
+counts rows. *Cancel* discards the transfer. If the schema changed, refresh
+and check the view again. Browsers without a file save picker can download up
+to 128 MiB. For larger results, filter the rows or use a browser with a file
+save picker. The import limits do not restrict downloads.
+
+The UTF-8 file starts with immutable column keys in schema order. An empty
+result gives you just that header. Fields contain stored values: links use
+row UUIDs, choices use keys, and collections and JSON use JSON text.
+Durations use milliseconds, percentages use points, and zoned timestamps use
+UTC. System row IDs, revisions and positions are omitted.
+
+Leave *Protect spreadsheet formulas* enabled for spreadsheets. It prefixes
+text beginning with a tab or line break, or with `=`, `+`, `-` or `@` after
+optional whitespace, with an apostrophe. This changes phone numbers starting
+with `+` but keeps negative numbers in numeric columns intact. To transfer
+literal text between trusted systems, turn protection off. Opening unprotected
+files in a spreadsheet can run formulas.
+
+For example, a protected export might contain:
+
+[source,text]
+----
+customer_1,phone_2,tags_3
+0012,'+493001,"[""urgent"",""red, blue""]"
+----
+
+Re-import appends rows. Empty text and unset cells both import as unset.
+Check mappings when a key matches another column's name. Links must exist,
+options must be active and unique values must still be unique. Imports need
+1–10,000 records and at most 10 MiB per file. Use tenant backup for recovery.
+
+=== Export through the API and MCP
+
+Upgrade all server replicas before deploying the Admin UI. No migration or
+worker update is required for export.
+
+`TableService/ExportTableRows` streams one query snapshot. Send the table ID,
+schema revision, scope (`TABLE_EXPORT_SCOPE_CURRENT_VIEW` or
+`TABLE_EXPORT_SCOPE_ENTIRE_TABLE`), optional delimiter and `raw_text`
+(default false). Only a current view accepts filters (flat or
+grouped) and up to three sort levels. Append the `data` chunks and sum `rows`.
+Check the final message's `total_bytes` and total `rows`, then wait for
+successful RPC completion before saving. Discard partial files on error.
+
+The read-only `export_internal_table_rows` tool needs `tables:read` and fresh
+consent on delegated connections. Use `get_internal_table` to find the current
+revision. For example, replace the IDs and revision in this request:
+
+[source,json]
+----
+{"table_id":"00000000-0000-4000-8000-000000000001","revision":4,
+ "scope":"current_view","delimiter":";",
+ "filters":[{"column":"00000000-0000-4000-8000-000000000002","operator":"not_empty"}],
+ "sort":[{"column":"00000000-0000-4000-8000-000000000002","direction":"ascending"}]}
+----
+
+For `entire_table`, omit filters and sort. Append each `csv` fragment verbatim
+and sum `count` when present. The header appears once. Repeat the arguments
+with `cursor` set to `next_cursor` until it is absent or null. If `changed`
+is true, discard the parts and restart. Pages read live data: concurrent edits
+can move a record between pages. Use the streaming RPC for a consistent snapshot.
+
 == Use tables from a workflow
 
 Add an *Internal Table* node and select the operation and table. Use the
@@ -456,7 +531,7 @@ the first page if you change the group logic or the values used by the filter.
 
 == Access and limits
 
-Viewers can read tables and open saved views (`tables:read`), editors can also
+Viewers can read tables, export rows and open saved views (`tables:read`), editors can also
 write rows and save or delete views (`tables:write`), and tenant admins and owners
 can change table schemas (`tables:manage`). Editing,
 publishing, activating or testing a flow with internal tables requires read access,
@@ -480,7 +555,7 @@ Row listings keep the relative order of records that existed before append order
 was introduced, and list newly added rows after them. Cursors issued before the
 change must restart from the first page.
 `TableService` and the `list_internal_tables`, `get_internal_table`,
-`edit_internal_table`, `list_internal_rows`, `get_internal_row`, and
+`edit_internal_table`, `list_internal_rows`, `export_internal_table_rows`, `get_internal_row`, and
 `edit_internal_row` MCP tools use the same column types and matching rules. Use
 `list_internal_table_views`, `create_internal_table_view`, and
 `delete_internal_table_view` to manage saved views through MCP. MCP uses a smaller

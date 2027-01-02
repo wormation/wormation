@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Tables:** Download every row in the current filtered and sorted view or
+  the entire table as CSV. Viewers can export too. Spreadsheet formula
+  protection is on by default. MCP clients can use `export_internal_table_rows`.
+
 ## [0.87.0] - 2027-01-02
 
 ### Added

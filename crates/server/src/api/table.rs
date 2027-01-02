@@ -559,6 +559,79 @@ fn cells(input: pb::InternalCellPatch) -> Result<store::CellPatch, Status> {
 
 #[tonic::async_trait]
 impl TableService for TableApi {
+    type ExportTableRowsStream =
+        tokio_stream::wrappers::ReceiverStream<Result<pb::ExportTableRowsResponse, Status>>;
+
+    async fn export_table_rows(
+        &self,
+        req: Request<pb::ExportTableRowsRequest>,
+    ) -> Result<Response<Self::ExportTableRowsStream>, Status> {
+        use application::export;
+        use pb::TableExportScope;
+        let tenant = auth::require_scope(&req, Scope::TablesRead)?.tenant_id;
+        let input = req.into_inner();
+        let scope = match input.scope() {
+            TableExportScope::CurrentView => export::Scope::CurrentView,
+            TableExportScope::EntireTable => export::Scope::EntireTable,
+            TableExportScope::Unspecified => {
+                return Err(Status::invalid_argument("choose an export scope"));
+            }
+        };
+        let filters = match input.filter_group {
+            Some(group) if input.filters.is_empty() => grouped(Some(group))?,
+            Some(_) => return Err(Status::invalid_argument("choose flat or grouped filters")),
+            None => store::Filters::Flat(
+                input
+                    .filters
+                    .into_iter()
+                    .map(filter)
+                    .collect::<Result<_, _>>()?,
+            ),
+        };
+        let request = export::Request {
+            table_id: parse_id(&input.table_id)?,
+            revision: input.revision,
+            scope,
+            filters,
+            sort: sort(input.sort)?,
+            delimiter: input.delimiter,
+            raw_text: input.raw_text,
+            cursor: None,
+        };
+        let pool = self.0.pool.clone();
+        // One slot for data, one reserved for the totals or terminal error,
+        // even when backpressure stalls the last chunk until the deadline.
+        let (sender, receiver) = tokio::sync::mpsc::channel(2);
+        tokio::spawn(async move {
+            let Ok(terminal) = sender.reserve().await else {
+                return;
+            };
+            let output = &sender;
+            let stream = export::stream(&pool, tenant, &request, |data, rows| async move {
+                output
+                    .send(Ok(pb::ExportTableRowsResponse {
+                        data,
+                        rows,
+                        total_bytes: None,
+                    }))
+                    .await
+                    .map_err(|_| store::Error::Conflict("export cancelled".into()))
+            });
+            let result = tokio::select! {
+                _ = sender.closed() => return,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(300)) =>
+                    Err(Status::deadline_exceeded("export timed out; filter the rows and try again")),
+                result = stream => result.map(|totals| pb::ExportTableRowsResponse {
+                    data: Vec::new(), rows: totals.rows, total_bytes: Some(totals.bytes),
+                }).map_err(status),
+            };
+            terminal.send(result);
+        });
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            receiver,
+        )))
+    }
+
     async fn preview_table_import(
         &self,
         req: Request<pb::PreviewTableImportRequest>,

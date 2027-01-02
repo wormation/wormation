@@ -58,6 +58,7 @@ impl ServerHandler for Mcp {
             tools.retain(|t| match t.name.as_ref() {
                 "create_environment" | "set_environment_protection" => admin,
                 "clear_node_cache" => tenant(parts, Scope::FlowsWrite).is_ok(),
+                "export_internal_table_rows" => tenant(parts, Scope::TablesRead).is_ok(),
                 "set_environment_variable" => {
                     admin || tenant(parts, Scope::EnvironmentVariablesWrite).is_ok()
                 }

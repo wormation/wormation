@@ -172,11 +172,11 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   expect(await selected()).toEqual([...inspect, 'publish_flow', 'activate_flow', 'deactivate_flow'].sort())
   await choose('Inspect tables')
   expect(await selected()).toEqual(['get_management_context', 'list_internal_tables', 'list_internal_table_folders',
-    'list_table_icon_choices', 'get_internal_table', 'list_internal_table_views', 'list_internal_rows', 'get_internal_row'].sort())
+    'list_table_icon_choices', 'get_internal_table', 'list_internal_table_views', 'list_internal_rows', 'export_internal_table_rows', 'get_internal_row'].sort())
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(164)
+  expect(all).toHaveLength(165)
   expect(all).toEqual(expect.arrayContaining([
     'clear_node_cache',
     'list_kv_keys', 'get_kv_key', 'set_kv_key', 'delete_kv_key',
@@ -222,6 +222,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   }
   expect(await exchange()).toEqual(allScopes.filter(s => !['admin', 'flows:purge'].includes(s)).sort())
   const inspection = headers.Authorization
+  expect(await (await call('export_internal_table_rows', {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   expect(await (await call('create_environment', { name: 'blocked' })).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   for (const [name, scope] of Object.entries({ create_environment: 'admin', purge_archived_flows: 'flows:purge' })) {
     const challenge = await request.post('/mcp', {
