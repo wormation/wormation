@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.87.0] - 2027-01-02
+
 ### Added
 
 - **Cache:** Wrap one processing step or a connected chain to reuse its
@@ -2024,7 +2026,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.86.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.87.0...main
+[0.87.0]: https://github.com/wormation/wormation/compare/v0.86.0...v0.87.0
 [0.86.0]: https://github.com/wormation/wormation/compare/v0.85.0...v0.86.0
 [0.85.0]: https://github.com/wormation/wormation/compare/v0.84.1...v0.85.0
 [0.84.1]: https://github.com/wormation/wormation/compare/v0.84.0...v0.84.1
