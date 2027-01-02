@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.88.1] - 2027-01-02
+
+### Fixed
+
+- **Docker:** Include the Screen Text example when type-checking the Admin UI.
+  The missing file prevented publication of the v0.88.0 images. This is the
+  first image release with passkeys, Screen Text rules in Node details,
+  node descriptions and CSV exports for internal tables.
+
 ## [0.88.0] - 2027-01-02
 
 ### Added
@@ -2043,7 +2052,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.88.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.88.1...main
+[0.88.1]: https://github.com/wormation/wormation/compare/v0.88.0...v0.88.1
 [0.88.0]: https://github.com/wormation/wormation/compare/v0.87.0...v0.88.0
 [0.87.0]: https://github.com/wormation/wormation/compare/v0.86.0...v0.87.0
 [0.86.0]: https://github.com/wormation/wormation/compare/v0.85.0...v0.86.0

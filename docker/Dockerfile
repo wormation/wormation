@@ -66,6 +66,7 @@ COPY --from=notices /notices/${TARGETARCH}/ /
 
 FROM notices AS ui-build
 COPY docs/modules/tutorials/attachments docs/modules/tutorials/attachments
+COPY examples/node-smoke-tests/*.json examples/node-smoke-tests/
 COPY examples/node-smoke-tests/fixtures/*.json examples/node-smoke-tests/fixtures/
 RUN pnpm -C admin-ui typecheck
 
