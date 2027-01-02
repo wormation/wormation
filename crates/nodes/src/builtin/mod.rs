@@ -15,6 +15,7 @@ mod document_transform;
 mod faker;
 mod file_conversion;
 mod http;
+pub use http::cache::{Lookup, LookupResult};
 pub use http::download_metadata;
 pub(crate) mod http_auth;
 mod internal_table;
@@ -68,6 +69,7 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry.register(Arc::new(subflow::Start));
     registry.register(Arc::new(subflow::Execute));
     registry.register(Arc::new(subflow::InlineLoop(1)));
+    registry.register(Arc::new(subflow::Cache));
     registry
         .register_version(2, Arc::new(subflow::InlineLoop(2)))
         .expect("Loop v2");

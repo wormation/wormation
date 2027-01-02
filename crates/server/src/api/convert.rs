@@ -506,6 +506,14 @@ pub fn run_to_pb(r: RunSummary) -> pb::Run {
 
 pub fn node_state_to_pb(s: NodeState) -> pb::NodeRunState {
     pb::NodeRunState {
+        cache_summary: s.cache_summary.map(|row| pb::CacheSummary {
+            hits: row.hits,
+            misses: row.misses,
+            reused: row.reused,
+            bypasses: row.bypasses,
+            skipped_writes: row.skipped_writes,
+            reasons: row.0.reasons.into_iter().collect(),
+        }),
         plugin_digest: s.plugin_digest.unwrap_or_default(),
         node_id: s.node_id,
         status: s.status.as_str().into(),

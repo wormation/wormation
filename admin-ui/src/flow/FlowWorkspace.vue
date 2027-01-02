@@ -72,7 +72,8 @@ import { changeMode, controlled, loopContext, preset } from './iteration'
 import FrameNode from './FrameNode.vue'
 import LinkPanel from './LinkPanel.vue'
 import { isLink, leadsTo, linkAllowed, linkEdge, linkPeers, type LinkRole, linkRole, linkWire, unpairedLinks, withPeers } from './links'
-import { absolute, arrangeFrames, descendants, GROUP, LOOP, members, steps, type Tile } from './frames'
+import { absolute, arrangeFrames, CACHE, descendants, GROUP, LOOP, members, ownsBody, steps, type Tile } from './frames'
+import { cacheInputs, cacheStep, checkCacheReferences, lookupInputs, lookupMode, wrapCache } from './cache'
 import QuickAddPopup from './QuickAddPopup.vue'
 import NodeSidePanel from './NodeSidePanel.vue'
 import OutputOrderPanel from './OutputOrderPanel.vue'
@@ -150,20 +151,21 @@ function arrange() {
   ;({ nodes: nodes.value, edges: edges.value } = arrangeFrames(nodes.value, edges.value))
 }
 watch(() => {
-  const frames = nodes.value.filter(n => n.data.type === LOOP || n.data.type === GROUP)
+  const frames = nodes.value.filter(n => ownsBody(n.data.type) || n.data.type === GROUP)
   if (!frames.length && !nodes.value.some(n => n.parentId)) return ''
   return JSON.stringify([frames.map(n => [n.id, n.data.config.collapsed, members(n)]), nodes.value.map(n => n.id), edges.value.map(e => e.id)])
 }, key => { if (key) arrange() })
 provide(mappingContext, computed(() => ({
   flowId: props.id,
   flowName: name.value,
+  clearCache: selectedId.value && canClearCache(selectedId.value) ? clearCache : undefined,
   previewDraft: packageName.value ? undefined : draft,
   newNode: !savedNodeIds.value.has(selectedId.value ?? ''),
   ...mappingNeighbors(selectedId.value, nodes.value, edges.value),
 })))
 const breakpoints = shallowRef(new Set<string>())
 const honorBreakpoints = ref(false)
-const markedNodeIds = computed(() => nodes.value.filter((node) => breakpoints.value.has(node.id)).map((node) => node.id))
+const markedNodeIds = computed(() => nodes.value.filter(node => breakpoints.value.has(node.id) && !isCacheBody(node.id)).map(node => node.id))
 const continuing = ref(false)
 const selectedId = ref<string>()
 const detailsOpen = ref(false)
@@ -559,6 +561,9 @@ function setRuntimePorts(id: string, runtimePorts: string[]) {
 const snapshot = (graph = { nodes: nodes.value, edges: edges.value }) =>
   JSON.stringify({ name: name.value, settings: flowSettings.value, ...fromGraph(graph.nodes, graph.edges) })
 const savedSnapshot = ref('')
+// Imported frames can place children at different coordinates from the
+// editor's automatic layout. A clean Execute must send the saved positions.
+const savedPositions = new Map<string, XY>()
 const savedNodeIds = computed(() => {
   const saved: unknown = savedSnapshot.value ? JSON.parse(savedSnapshot.value) : undefined
   const ids = new Set<string>()
@@ -862,10 +867,11 @@ function changeNodeId(result: Flow, to: string) {
 
 function applyAssistantDraft(result: Flow) {
   if (readonly.value || result.id !== props.id) return false
+  const graph = toGraph(result)
   clearConnectionActions()
   nodeMenu.value = undefined
   name.value = result.name
-  ;({ nodes: nodes.value, edges: edges.value } = toGraph(result))
+  ;({ nodes: nodes.value, edges: edges.value } = graph)
   if (!nodes.value.some((node) => node.id === selectedId.value)) selectedId.value = undefined
   void nextTick(() => fitView(FIT_VIEW_OPTIONS))
   return true
@@ -875,6 +881,8 @@ function wrapSelection(nodeId?: string) {
   const type = store.typeMap.get(LOOP)
   if (readonly.value || !type) return
   const ids = new Set(nodeId ? [nodeId] : nodes.value.filter(n => n.selected).map(n => n.id))
+  if ([...ids].some(id => kindOf(id) === CACHE || kindOf(canvasNodes.value.get(id)?.parentId ?? '') === CACHE))
+    return toast.info('Unwrap Cache before moving its steps into a loop.')
   if ([...ids].map(boundLoop).some(owner => owner && !ids.has(owner.id))) {
     toast.info('Keep the pagination source first in its loop. Switch to For each before wrapping it.')
     return
@@ -882,6 +890,61 @@ function wrapSelection(nodeId?: string) {
   try {
     const graph = wrapLoop(draft(), ids, type)
     if (applyAssistantDraft(graph)) showDetails(graph.nodes[0].id)
+  } catch (error) {
+    toast.error(errorMessage(error))
+  }
+}
+
+const clearingCache = ref(false)
+function canClearCache(id: string) {
+  return !readonly.value && !packageName.value && kindOf(id) === CACHE
+    && draftVersion.value > 0n && savedNodeIds.value.has(id)
+}
+
+async function clearCache(nodeId: string) {
+  if (!canClearCache(nodeId) || clearingCache.value) return
+  const flowId = props.id
+  const version = draftVersion.value
+  clearingCache.value = true
+  try {
+    const { flow, publishedCacheNodes } = await flowClient.getFlow({ id: flowId })
+    if (flowId !== props.id || !canClearCache(nodeId)) return
+    const node = flow?.nodes.find(n => n.id === nodeId && n.type === CACHE)
+    if (!node || !flow) throw Error('Saved Cache changed. Reload the flow.')
+    const live = flow.publishedVersion === flow.draftVersion
+    if (live) {
+      if (!publishedCacheNodes.includes(nodeId)) throw Error('Published Cache unavailable. Reload the flow.')
+      if (!await confirm({ title: 'Clear cache?',
+        message: `Clear live and manual results for “${node.name || nodeId}” in “${flow.name}” v${flow.publishedVersion}? The next run will execute the enclosed steps, including any writes.`,
+        confirmLabel: 'Clear cache', destructive: true })) return
+    } else if (flow.draftVersion !== version) {
+      throw Error('Saved Cache changed. Reload the flow.')
+    }
+    if (flowId !== props.id || !canClearCache(nodeId)) return
+    const result = await flowClient.clearNodeCache(live
+      ? { flowId, nodeId, expectedPublishedVersion: flow.publishedVersion }
+      : { flowId, nodeId, expectedDraftVersion: version })
+    const count = result.deletedEntries
+    toast.success(`Cleared ${count} ${live ? '' : 'manual '}cache ${count === 1n ? 'entry' : 'entries'}.`)
+  } catch (error) {
+    toast.error(errorMessage(error))
+  } finally {
+    clearingCache.value = false
+  }
+}
+
+function wrapInCache(id?: string) {
+  if (readonly.value || runBusy.value || packageName.value || !store.typeMap.has(CACHE)) return
+  const before = draft()
+  try {
+    const selection = nodes.value.filter(n => n.selected)
+    const ids = new Set(id && !selection.some(n => n.id === id) ? [id] : selection.map(n => n.id))
+    for (const step of nodes.value.filter(n => ids.has(n.id))) {
+      if (!cacheStep(typeOf(step.id), step.data.config, step.data.runtimePorts))
+        return toast.error(`Keep “${step.data.name || step.id}” outside Cache. Choose processing steps with a main input and output.`)
+    }
+    const { graph, frame } = wrapCache(before, ids)
+    if (applyAssistantDraft(graph)) showDetails(frame)
   } catch (error) {
     toast.error(errorMessage(error))
   }
@@ -905,9 +968,30 @@ function toggleFrame(id: string) {
   } } : n)
 }
 
-function unwrap(id: string) {
+async function unwrap(id: string) {
   if (readonly.value) return
   const frame = canvasNodes.value.get(id)
+  if (frame?.data.type === CACHE) {
+    const graph = draft()
+    const before = toJsonString(FlowSchema, graph)
+    try {
+      checkCacheReferences(graph, id, 'unwrapping')
+    } catch (error) {
+      return toast.error(errorMessage(error))
+    }
+    if (edges.value.some(e => e.source === id && e.sourceHandle === 'error'))
+      return toast.error('Remove error connections to Cache before unwrapping.')
+    if (frame.data.disabled && !lookupMode(frame.data.config) && steps(id, edges.value).length)
+      return toast.info('Enable Cache before unwrapping. Otherwise the enclosed actions could run unexpectedly.')
+    if (!await confirm({
+      title: 'Unwrap Cache?',
+      message: lookupMode(frame.data.config)
+        ? `HTTP Request will return the response directly for every item. For example, $json.${frame.data.config.resultField ?? 'result'}.price becomes $json.price. Review downstream expressions.`
+        : 'Return the steps to the main path. Each run will execute them without reusing stored output.',
+      confirmLabel: 'Unwrap Cache',
+    })) return
+    if (readonly.value || before !== toJsonString(FlowSchema, draft())) return
+  }
   if (frame && controlled(frame.data)) return toast.info('Switch to For each before unwrapping this loop.')
   if (canvasNodes.value.get(id)?.data.type === GROUP) {
     const byId = canvasNodes.value
@@ -930,6 +1014,13 @@ function unwrap(id: string) {
     for (const a of incoming) for (const b of outgoing) next.push(graphEdge(a.source, a.sourceHandle, b.target, b.targetHandle))
   }
   const graph = draft()
+  if (frame?.data.type === CACHE && lookupMode(frame.data.config)) {
+    const body = graph.nodes.find(n => n.id === chain[0])
+    if (body) {
+      body.settings = frame.data.settings
+      body.disabled = frame.data.disabled
+    }
+  }
   graph.nodes = graph.nodes.filter(n => n.id !== id)
   graph.edges = fromGraph([], next.filter(edge => linkAllowed(edge, kindOf))).edges
   applyAssistantDraft(graph)
@@ -938,7 +1029,7 @@ function unwrap(id: string) {
 function frameAt(position: XY, exclude = new Set<string>()) {
   const byId = new Map(nodes.value.map(n => [n.id, n]))
   return [...nodes.value].reverse().find(n => {
-    if (exclude.has(n.id) || n.hidden || n.data.config.collapsed || (n.data.type !== GROUP && n.data.type !== LOOP)) return false
+    if (exclude.has(n.id) || n.hidden || n.data.config.collapsed || (n.data.type !== GROUP && !ownsBody(n.data.type))) return false
     const { x, y } = absolute(n, byId)
     return position.x >= x && position.x <= x + (n.width ?? 0) && position.y >= y && position.y <= y + (n.height ?? 0)
   })
@@ -951,6 +1042,12 @@ function moveIntoFrame(id: string) {
   const point = absolute(node, byId)
   const target = frameAt({ x: point.x + 45, y: point.y + 40 }, descendants(nodes.value, new Set([id])))
   const previous = node.parentId && byId.get(node.parentId)
+  if ((previous && previous.data.type === CACHE) || (node.data.type === CACHE && target?.data.type === LOOP)
+    || (target?.data.type === CACHE && (previous || lookupMode(target.data.config)
+      || !cacheStep(typeOf(id), node.data.config, node.data.runtimePorts) || node.data.pinData))) {
+    arrange()
+    return
+  }
   if (target?.id === node.parentId) {
     if (target) arrange()
     return
@@ -974,15 +1071,15 @@ function moveIntoFrame(id: string) {
   const next = edges.value.filter(e => e.source !== id || e.sourceHandle === 'body')
   const incoming = edges.value.filter(e => e.target === id)
   const outgoing = edges.value.filter(e => e.source === id && e.sourceHandle !== 'body')
-  if (target?.data.type === LOOP || (previous && previous.data.type === LOOP)) {
+  if (target?.data.type === CACHE || target?.data.type === LOOP || (previous && previous.data.type === LOOP)) {
     if (incoming.length > 1 || outgoing.length > 1 || outgoing.some(e => e.sourceHandle !== 'main')) {
-      toast.error('Detach branches before moving this step into a loop.')
+      toast.error('Detach branches before moving this step into a frame.')
       arrange()
       return
     }
     edges.value = next.filter(e => e.target !== id)
     for (const a of incoming) for (const b of outgoing) edges.value.push(graphEdge(a.source, a.sourceHandle, b.target, b.targetHandle))
-    if (target?.data.type === LOOP) {
+    if (target && ownsBody(target.data.type)) {
       const last = steps(target.id, edges.value).at(-1)
       edges.value.push(graphEdge(last ?? target.id, last ? 'main' : 'body', id, 'main'))
     }
@@ -997,6 +1094,17 @@ function moveIntoFrame(id: string) {
 }
 
 function addInside(id: string, anchor: HTMLElement) {
+  if (isLookupFrame(id)) {
+    if (readonly.value || steps(id, edges.value).length) return
+    const body = nextNodeId('core.http', nodes.value.map(n => n.id))
+    nodes.value = [...nodes.value, { id: body, type: NODE_COMPONENT, position: { x: 0, y: 0 }, data: {
+      type: 'core.http', behaviorVersion: 2, disabled: false, config: { method: 'GET', responseFormat: 'json' },
+    } }]
+    edges.value = [...edges.value, graphEdge(id, 'body', body, 'main')]
+    arrange()
+    showDetails(body)
+    return
+  }
   const last = steps(id, edges.value).at(-1)
   openQuickAddBeside(last ?? id, last ? 'main' : 'body', anchor)
 }
@@ -1299,6 +1407,10 @@ function saveFailure(err: unknown) {
 }
 
 function updateVersionState(flow: Flow) {
+  savedPositions.clear()
+  if (flow.nodes.some(n => n.type === CACHE)) {
+    for (const { id, x, y } of flow.nodes) savedPositions.set(id, { x, y })
+  }
   enabled.value = flow.enabled
   draftVersion.value = flow.draftVersion
   publishedVersion.value = flow.publishedVersion
@@ -1370,6 +1482,12 @@ async function insertNode(type: string, position: XY, link?: QuickAddLink) {
   if (type === 'core.note') config.width = NOTE_INITIAL_WIDTH
   const id = nextNodeId(type, nodes.value.map((n) => n.id))
   const connection = link ? quickAddConnection(nodeType, config, id, link) : undefined
+  const owner = link && (link.port === 'body' ? link.nodeId : loopOwner(link.nodeId))
+  if (owner && ((kindOf(owner) === CACHE && (isLookupFrame(owner) || !cacheStep(nodeType, config)))
+    || type === CACHE)) {
+    toast.info('Choose a processing step with a main input and output for this frame.')
+    return
+  }
   if (link?.side === 'source' && (link.port === 'body' || loopOwner(link.nodeId))
     && (connection?.targetHandle !== 'main' || !outputPorts(nodeType, config).includes('main'))) {
     toast.error('Choose a step with a main input and output.')
@@ -1425,7 +1543,7 @@ function onDrop(event: DragEvent) {
   if (!type) return
   const position = screenToFlowPosition({ x: event.clientX, y: event.clientY })
   const frame = frameAt(position)
-  if (frame?.data.type === LOOP && !store.typeMap.get(type)?.trigger && type !== GROUP && type !== 'core.note') {
+  if (frame && ownsBody(frame.data.type) && !store.typeMap.get(type)?.trigger && type !== GROUP && type !== 'core.note') {
     const last = steps(frame.id, edges.value).at(-1)
     void insertNode(type, position, { nodeId: last ?? frame.id, port: last ? 'main' : 'body', side: 'source' })
     return
@@ -1471,7 +1589,16 @@ type ReplaceQuickAdd = {
 const quickAdd = shallowRef<ConnectorQuickAdd | EdgeQuickAdd | ReplaceQuickAdd>()
 const quickTypes = computed(() => {
   const state = quickAdd.value
-  if (state?.placement !== 'replace') return store.nodeTypes
+  if (!state) return store.nodeTypes
+  if (state.placement !== 'replace') {
+    const owner = state.placement === 'edge' ? loopOwner(state.edge.target)
+      : state.link?.port === 'body' ? state.link.nodeId : state.link && loopOwner(state.link.nodeId)
+    if (owner && kindOf(owner) === CACHE) {
+      if (isLookupFrame(owner)) return []
+      return store.nodeTypes.filter(type => cacheStep(type, defaultConfig(type)))
+    }
+    return store.nodeTypes
+  }
   const node = canvasNodes.value.get(state.id)
   if (!node) return []
   const trigger = typeOf(state.id)?.trigger ?? store.typeMap.get(node.data.type)?.trigger
@@ -1734,12 +1861,28 @@ function isCanvasFocus(target: EventTarget | null) {
 
 function loopOwner(id: string) {
   const parent = canvasNodes.value.get(id)?.parentId
-  return parent && canvasNodes.value.get(parent)?.data.type === LOOP ? parent : undefined
+  return parent && ownsBody(kindOf(parent) ?? '') ? parent : undefined
+}
+
+function isLookupFrame(id: string) {
+  const data = canvasNodes.value.get(id)?.data
+  return data?.type === CACHE && lookupMode(data.config)
+}
+
+function isCacheBody(id: string) {
+  const parent = canvasNodes.value.get(id)?.parentId
+  return !!parent && kindOf(parent) === CACHE
 }
 
 function validConnection(c: Connection | Edge, wires = edges.value): boolean {
   if (!linkAllowed(c, kindOf)) return false
   const owner = c.sourceHandle === 'body' ? c.source : loopOwner(c.source)
+  if (owner && kindOf(c.target) === CACHE) return false
+  if (owner && kindOf(owner) === CACHE) {
+    const target = canvasNodes.value.get(c.target)
+    if (!target || target.data.pinData || !cacheStep(typeOf(c.target), target.data.config, target.data.runtimePorts)) return false
+    if (isLookupFrame(owner) && (c.source !== owner || target.data.type !== 'core.http')) return false
+  }
   if (owner || loopOwner(c.target)) {
     const existing = wires.find(e => e.target === c.target)
     if (existing) return existing.source === c.source && existing.sourceHandle === c.sourceHandle && existing.targetHandle === c.targetHandle
@@ -1875,7 +2018,7 @@ function onCanvasKey(event: KeyboardEvent) {
       setDisabled(eligible, disabled)
     } else if (selection.length) {
       const single = selection.length === 1 ? selection[0] : undefined
-      if (single && (single.data.type === GROUP || single.data.type === LOOP)) unwrap(single.id)
+      if (single && (single.data.type === GROUP || ownsBody(single.data.type))) void unwrap(single.id)
       else void deleteElements({ nodes: selection })
     } else if (activeEdge.value) {
       void removeConnection(activeEdge.value.id)
@@ -1920,6 +2063,14 @@ async function removeConnection(id: string) {
 }
 
 async function insertOnEdge(type: string, state: EdgeQuickAdd) {
+  const owner = loopOwner(state.edge.target)
+  const candidate = store.typeMap.get(type)
+  if ((owner && kindOf(owner) === CACHE && (isLookupFrame(owner) || !cacheStep(candidate, defaultConfig(candidate))))
+    || (type === CACHE && (owner || state.edge.sourceHandle === 'body'))) {
+    closeQuickAdd(true)
+    toast.info('Connect to the Cache frame outside the loop.')
+    return
+  }
   if (boundLoop(state.edge.target)) {
     closeQuickAdd(true)
     toast.info('Insert after the pagination source. It must remain first in the loop.')
@@ -1989,6 +2140,36 @@ async function updateConfig(config: Config) {
   if (!id || !data || readonly.value) return
   const type = typeOf(id)
   if (type?.type === 'core.note') return editNote(id, config)
+  const parent = selected.value?.parentId
+  if (data.type === CACHE && lookupMode(config) !== lookupMode(data.config)) {
+    const chain = steps(id, edges.value)
+    const body = canvasNodes.value.get(chain[0])
+    if (lookupMode(config)) {
+      if (chain.length > 1) return toast.error('A per-item lookup needs one HTTP Request v2.')
+      try {
+        config = { ...config, inputs: body ? lookupInputs(draft().nodes.find(n => n.id === body.id)) : [] }
+      } catch (error) {
+        return toast.error(errorMessage(error))
+      }
+    } else {
+      if (edges.value.some(e => e.source === id && e.sourceHandle === 'error'))
+        return toast.error('Disconnect the frame error output before switching modes.')
+    }
+    const settings = lookupMode(config) ? body?.data.settings : data.settings
+    nodes.value = nodes.value.map(n => n.id === id || n.id === body?.id
+      ? { ...n, data: { ...n.data, settings: (n.id === id) === lookupMode(config) ? settings : undefined,
+        config: n.id === id ? config : n.data.config } } : n)
+    return
+  }
+  if (parent && isLookupFrame(parent)) {
+    try {
+      const inputs = cacheInputs(config)
+      nodes.value = nodes.value.map(n => n.id === parent
+        ? { ...n, data: { ...n.data, config: { ...n.data.config, inputs } } } : n)
+    } catch {
+      // Permit intermediate edits. The composed graph is validated before save.
+    }
+  }
   if (type?.type === 'core.approval') {
     const outputs = outputPorts(type, config)
     if (edges.value.some(e => e.source === id && !outputs.includes(port(e.sourceHandle)))) {
@@ -2251,6 +2432,8 @@ function toggleNodeDisabled(id: string) {
 
 function setDisabled(selection: Node<NodeData>[], disabled: boolean) {
   if (readonly.value || !selection.length) return
+  if (selection.some(node => isLookupFrame(node.parentId ?? '')))
+    return toast.info('Disable the Cache frame to pass items through without a request.')
   if (disabled && selection.some(node => boundLoop(node.id))) {
     toast.info('Switch to For each before disabling the pagination source.')
     return
@@ -2290,16 +2473,49 @@ function resetControl(id: string) {
 
 const beforeDelete: OnBeforeDelete<Node<NodeData>, Edge<EdgeData>> = async ({ nodes: removed, edges: wires }) => {
   if (readonly.value) return false
-  const frame = removed.find(n => n.data.type === GROUP || n.data.type === LOOP)
+  const frame = removed.find(n => n.data.type === GROUP || ownsBody(n.data.type))
   if (frame) {
     // Vue Flow includes hidden descendants when deleting a parent.
     // Unwrap a single frame instead of cascading through its contents.
     const owned = descendants(nodes.value, new Set([frame.id]))
-    if (removed.every(n => owned.has(n.id))) unwrap(frame.id)
+    if (removed.every(n => owned.has(n.id))) await unwrap(frame.id)
     else toast.info('Unwrap or ungroup frames before deleting a mixed selection.')
     return false
   }
   if (preservesTrigger(triggerIds.value, removed.map(node => node.id))) {
+    const privateSteps = removed.filter(n => isCacheBody(n.id))
+    if (privateSteps.length) {
+      if (privateSteps.length !== removed.length) {
+        toast.info('Delete the steps inside Cache separately.')
+        return false
+      }
+      // Reconnect surviving steps in chain order. Removing only incident
+      // edges would move the entire tail outside Cache.
+      const deleted = new Set(removed.map(n => n.id))
+      const frames = new Set(privateSteps.map(n => loopOwner(n.id)))
+      const next = edges.value.filter(e => !deleted.has(e.source) && !deleted.has(e.target))
+      for (const id of frames) {
+        if (!id) continue
+        const chain = steps(id, edges.value).filter(step => !deleted.has(step))
+        let source = id
+        for (const target of chain) {
+          if (!next.some(e => e.target === target)) {
+            next.push(graphEdge(source, source === id ? 'body' : 'main', target, 'main'))
+          }
+          source = target
+        }
+      }
+      onEdgesDeleted(wires)
+      onNodesDeleted(removed)
+      nodes.value = nodes.value.filter(n => !deleted.has(n.id))
+      edges.value = next
+      arrange()
+      return false
+    }
+    if (wires.some(e => isCacheBody(e.target))) {
+      toast.info('Delete a step or unwrap Cache to change this connection.')
+      return false
+    }
     const affected = nodes.value.filter(n => controlled(n.data) && n.data.config.mode === 'pagination'
       && (removed.some(step => step.id === n.data.config.source) || wires.some(e => e.source === n.id && e.sourceHandle === 'body')))
     if (affected.length) {
@@ -2315,6 +2531,10 @@ const beforeDelete: OnBeforeDelete<Node<NodeData>, Edge<EdgeData>> = async ({ no
 // Apply the confirmed reset with Vue Flow's deletion, in the same history entry.
 function onEdgesDeleted(removed: Edge<EdgeData>[]) {
   for (const edge of removed) {
+    if (edge.sourceHandle === 'body' && isLookupFrame(edge.source)) {
+      nodes.value = nodes.value.map(n => n.id === edge.source
+        ? { ...n, data: { ...n.data, config: { ...n.data.config, inputs: [] } } } : n)
+    }
     if (edge.sourceHandle === 'body' && boundLoop(edge.target)?.id === edge.source) resetControl(edge.source)
   }
 }
@@ -2814,7 +3034,7 @@ function exitSession() {
 
 const canRunFrom = (id: string) => {
   const session = debugSession.value
-  return !!session && !stash.value && !runBusy.value && id !== session.trigger.id
+  return !!session && !isCacheBody(id) && !stash.value && !runBusy.value && id !== session.trigger.id
     && hasOutput(session.record, graphMark.value, id)
     && !dataSources.outputs(id).find(({ kind }) => kind === 'original')?.stale
 }
@@ -2862,6 +3082,7 @@ function openMemberTest(triggerNodeId = selectedId.value) {
 const refusals = reactive(new Map<string, string>())
 watch(snapshot, () => { if (refusals.size) refusals.clear() })
 function testProblem(id: string): { reason: string; fix?: 'unpin' | 'refresh' } | undefined {
+  if (isCacheBody(id)) return { reason: 'Run the Cache frame to test this step.' }
   const data = nodes.value.find((node) => node.id === id)?.data
   if (!data) return { reason: 'This node is not in the draft.' }
   if (data.pinData) return { reason: 'Unpin to test this node.', fix: 'unpin' }
@@ -2888,6 +3109,7 @@ function testProblem(id: string): { reason: string; fix?: 'unpin' | 'refresh' } 
 const canTest = (id: string) => !testProblem(id)
 
 async function nodeAction(nodeId: string, action: 'input' | 'test') {
+  if (isCacheBody(nodeId)) return
   const changed = !detailsOpen.value || selectedId.value !== nodeId
   if (changed) {
     openNodeDetails(nodeId)
@@ -3024,6 +3246,12 @@ async function execute(
     if (!sampleId) localStorage.setItem(inputKey(), runInput.value)
     const selectedTrigger = typeOf(selectedId.value)?.trigger ? selectedId.value : undefined
     const definition = draft()
+    if (!dirty.value && savedPositions.size) {
+      for (const node of definition.nodes) {
+        const position = savedPositions.get(node.id)
+        if (position) Object.assign(node, position)
+      }
+    }
     const sample = sampleId && targetNodeId ? { id: sampleId, wiring: sampleWiring(targetNodeId) } : undefined
     const names = debugLogNames(definition.nodes, reuse ? targetNodeId : undefined)
     const { runId } = await runClient.startRun({
@@ -3085,7 +3313,7 @@ function updateNodePresentation(patch: Partial<Pick<NodeData, 'name' | 'pinData'
 const managedId = ref<string>()
 const managed = computed(() => nodes.value.find(n => n.id === managedId.value))
 function pinPorts(id: string) {
-  if (boundLoop(id)) return []
+  if (boundLoop(id) || kindOf(id) === CACHE || isCacheBody(id)) return []
   const data = nodes.value.find(n => n.id === id)?.data
   if (!data || readonly.value || auth.tenantContextStale || ['core.approval', 'core.loop', 'core.note'].includes(data.type)) return []
   return outputPorts(typeOf(id), data.config, data.settings, data.runtimePorts)
@@ -4161,7 +4389,7 @@ async function copyLocal() {
           </template>
           <template #node-wormation="node">
             <FrameNode
-              v-if="node.data.type === LOOP || node.data.type === GROUP"
+              v-if="ownsBody(node.data.type) || node.data.type === GROUP"
               :node="canvasNodes.get(node.id) ?? node"
               :count="frameCounts.get(node.id) ?? 0"
               :total="countInput(node.id)"
@@ -4188,10 +4416,13 @@ async function copyLocal() {
                 :can-test="false"
                 :can-load-input="false"
                 :protect-from-delete="false"
-                :can-toggle-disabled="false"
-                :node-disabled="false"
+                :can-toggle-disabled="node.data.type === CACHE && canToggleNode(node.data)"
+                :node-disabled="node.data.disabled"
                 :can-loop="node.data.type === LOOP"
+                :can-clear-cache="canClearCache(node.id)"
                 :conversion="node.data.type === LOOP && !packageName ? 'Extract steps as sub-flow' : undefined"
+                @clear-cache="clearCache(node.id)"
+                @toggle-disabled="toggleNodeDisabled(node.id)"
                 @convert="extractSelection({ kind: 'body', id: node.id })"
                 @update:open="setNodeMenuOpen(node.id, $event)"
                 @details="showDetails(node.id)"
@@ -4210,7 +4441,7 @@ async function copyLocal() {
               class="nokey"
               :warning="warningFor(node.id)"
               :peers="linkRole(node.data.type) && linkNames(node.id, linkRole(node.data.type)!).map(peer => peer.name)"
-              :breakpoint="!readonly && breakpoints.has(node.id)"
+              :breakpoint="!readonly && !isCacheBody(node.id) && breakpoints.has(node.id)"
               :paused="paused?.nodeId === node.id"
               @resize-start="flushNote(); resizing = $event"
               @resize-end="finishResize(node.id, $event)"
@@ -4228,9 +4459,9 @@ async function copyLocal() {
                   :open="nodeMenu?.id === node.id"
                   :point="nodeMenu?.id === node.id ? nodeMenu.point : undefined"
                   :readonly="readonly"
-                  :runnable="!!node.data && node.data.type !== 'core.note'"
+                  :runnable="!!node.data && node.data.type !== 'core.note' && !isCacheBody(node.id)"
                   :run-busy="runBusy || !!paused"
-                  :can-replace="replaceable(node.data.type)"
+                  :can-replace="replaceable(node.data.type) && !isCacheBody(node.id)"
                   :can-extract="canExtractStep(node.id)"
                   :extraction-blocked="extracting || extractionBlocked"
                   :can-test="nodeMenu?.id === node.id && canTest(node.id)"
@@ -4238,14 +4469,16 @@ async function copyLocal() {
                   :pin="nodeMenu?.id === node.id ? pinState(node.id) : undefined"
                   :can-run-from="nodeMenu?.id === node.id && canRunFrom(node.id)"
                   :test-package-flow="!!packageName && node.data?.type === 'trigger.subflow'"
-                  :can-load-input="!typeOf(node.id)?.trigger && !!incomingByNode.get(node.id)?.length"
+                  :can-load-input="!isCacheBody(node.id) && !typeOf(node.id)?.trigger && !!incomingByNode.get(node.id)?.length"
                   :protect-from-delete="protectedTriggerId === node.id"
-                  :can-toggle-disabled="canToggleNode(node.data)"
+                  :can-toggle-disabled="canToggleNode(node.data) && !isLookupFrame(loopOwner(node.id) ?? '')"
                   :node-disabled="!!node.data?.disabled"
-                  :can-break="auth.operator && !packageName && node.data?.type !== 'core.note'"
-                  :can-loop="!extracting && !runBusy && !packageName && !typeOf(node.id)?.trigger && node.data?.type !== 'core.note'"
+                  :can-break="auth.operator && !packageName && node.data?.type !== 'core.note' && !isCacheBody(node.id)"
+                  :can-loop="!extracting && !runBusy && !packageName && !typeOf(node.id)?.trigger && node.data?.type !== 'core.note' && !isCacheBody(node.id)"
+                  :can-cache="cacheStep(typeOf(node.id), node.data.config, node.data.runtimePorts) && !canvasNodes.get(node.id)?.parentId && !runBusy && !packageName && store.typeMap.has(CACHE)"
                   :conversion="node.data.type === executeKind && node.data.config.flowId && !packageName ? 'Inline sub-flow steps' : undefined"
                   :breakpoint="breakpoints.has(node.id)"
+                  @cache="wrapInCache(node.id)"
                   @convert="inlineCall(node.id)"
                   @update:open="setNodeMenuOpen(node.id, $event)"
                   @details="openNodeDetails(node.id)"
@@ -4310,6 +4543,14 @@ async function copyLocal() {
                 @select="wrapSelection()"
               >
                 Wrap in loop
+              </ContextMenuItem>
+              <ContextMenuItem
+                v-if="!packageName && store.typeMap.has(CACHE) && nodes.some(n => n.selected)"
+                :disabled="runBusy || readonly"
+                class="flex cursor-default items-center rounded-sm px-2 py-1.5 outline-none data-disabled:opacity-50 data-highlighted:bg-accent"
+                @select="wrapInCache()"
+              >
+                Wrap in Cache
               </ContextMenuItem>
               <ContextMenuItem
                 v-if="nodes.some(n => n.selected && !n.parentId)"
@@ -4456,6 +4697,8 @@ async function copyLocal() {
       :panel-key="panelId(selected.id)"
       :id-problem="idProblem"
       :node-id="selected.id"
+      :cache-body="isCacheBody(selected.id)"
+      :lookup-body="isLookupFrame(selected.parentId ?? '')"
       :warning="warningFor(selected.id)"
       :schedule-error="scheduleFailure?.id === selected.id && scheduleFailure.config === JSON.stringify(selected.data.config) ? scheduleFailure.message : undefined"
       :node-type="store.resolve(selected.data)"

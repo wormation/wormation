@@ -21,6 +21,18 @@ if [[ ( "$scenario" == all || "$scenario" == queue-scale ) && -n "$out_file" ]];
   echo "Use --output-dir with the full benchmark suite" >&2
   exit 2
 fi
+if [[ $scenario == cache-lookup ]]; then
+  # Production workers never resolve a test endpoint in place of a public
+  # HTTPS origin. Use the private sqlx database and test transport instead.
+  if (( ${#args[@]} )); then echo 'Use BENCH_CACHE_RUNS and --output for cache-lookup.' >&2; exit 2; fi
+  just target-check
+  out_file=${out_file:-$out_dir/cache-lookup.json}
+  if [[ $out_file != /* ]]; then out_file="$PWD/$out_file"; fi
+  mkdir -p "$(dirname "$out_file")"
+  WORMATION_CACHE_BENCH="$out_file" \
+    cargo test --locked -p wormation-worker --lib cache_lookup_benchmark -- --ignored --nocapture
+  exit
+fi
 if [[ $scenario == queue-scale ]]; then
   for replicas in 5 10 20; do
     BENCH_SERVER_REPLICAS=3 BENCH_WORKER_REPLICAS=$replicas \

@@ -522,6 +522,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |===
 |Node |Use it to |Key features
 
+|*Cache* +
+`core.cache`
+|Reuse the output of one step or a chain. Saved manual runs have a separate cache per user.
+|Preserve the final output for matching batches or enrich individual items with a public HTTP lookup. See xref:nodes:nodes.adoc#cache[Cache].
+
 |*Call Package Entry* +
 `core.callPackageEntry`
 |Reuse an entry in an installed flow package.

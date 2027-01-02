@@ -709,6 +709,13 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     .execute(&mut *seed)
     .await
     .unwrap();
+    // Disposable results must stay behind even when other workflow state is restored.
+    sqlx::query("WITH scope AS (
+        INSERT INTO node_cache_scopes(tenant_id,flow_id,node_id,version)
+        VALUES ($1,$2,'catalog',1) RETURNING generation)
+        INSERT INTO node_cache_entries(tenant_id,flow_id,node_id,generation,digest,result,bytes,expires_at)
+        SELECT $1,$2,'catalog',generation,sha256('product'::bytea),'{}',2,'infinity' FROM scope")
+        .bind(TENANT).bind(flow).execute(&mut *seed).await.unwrap();
     seed.commit().await.unwrap();
     sqlx::query("INSERT INTO plugin_versions(tenant_id,package,version,digest,kinds,requested_hosts,approved_hosts,enabled,component)
         VALUES($1,'example','1.0.0',sha256('fixture'::bytea),'{example.test}','{example.test}','{example.test}',true,'fixture')")
@@ -994,6 +1001,17 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     .await
     .unwrap();
     assert!(dedup_restored);
+    let disposable: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM node_cache_entries WHERE tenant_id=$1),
+                (SELECT count(*) FROM node_cache_entries WHERE tenant_id=$2),
+                (SELECT count(*) FROM node_cache_scopes WHERE tenant_id=$2)",
+    )
+    .bind(TENANT)
+    .bind(restored)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(disposable, (1, 0, 0));
     let zones: (String, String, String) = sqlx::query_as(
         "SELECT t.timezone, v.settings->>'timezone', v.published_timezone
          FROM flow_versions v JOIN tenants t ON t.id=v.tenant_id

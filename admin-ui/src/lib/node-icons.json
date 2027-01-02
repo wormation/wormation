@@ -61,6 +61,11 @@
   },
   {
     "category": "Utility",
+    "icon": "database-backup",
+    "kind": "core.cache"
+  },
+  {
+    "category": "Utility",
     "icon": "package",
     "kind": "core.callPackageEntry"
   },

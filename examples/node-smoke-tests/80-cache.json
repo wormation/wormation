@@ -1,0 +1,24 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "6541cf7c-e862-4da9-be30-85180ac5127b",
+    "name": "80 · Cache public product details",
+    "credentials": [],
+    "settings": {"tags":["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"catalog","type":"core.cache","behaviorVersion":1,"position":{"x":250,"y":-80},
+          "config":{"mode":"lookup","inputs":["store","locale","sku"],"ttlSeconds":3600,"resultField":"product"}},
+        {"id":"productLookup","type":"core.http","behaviorVersion":2,"position":{"x":300,"y":0},
+          "config":{"method":"GET","url":"https://catalog.example.org/product","responseFormat":"json",
+            "query":[{"name":"store","value":"{{ $json.store }}"},
+                     {"name":"locale","value":"{{ $json.locale }}"},
+                     {"name":"sku","value":"{{ $json.sku }}"}]}},
+        {"id":"orders","type":"core.noop","position":{"x":700,"y":0},"config":{}}
+      ],
+      "edges":[{"from":"start","to":"catalog"},{"from":"catalog","from_port":"body","to":"productLookup"},{"from":"catalog","to":"orders"}]
+    }
+  }]
+}

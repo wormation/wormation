@@ -75,7 +75,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   const call = (name: string, args: Record<string, unknown>) => request.post('/mcp', {
     headers, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
   })
-  for (const name of ['discard_package_draft', 'list_package_deployments', 'review_package_update', 'update_package', 'get_kv_key', 'set_kv_key']) {
+  for (const name of ['discard_package_draft', 'list_package_deployments', 'review_package_update', 'update_package', 'get_kv_key', 'set_kv_key', 'clear_node_cache']) {
     expect(await (await call(name, {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   }
   expect(await (await call('get_data_flow_map', {})).json()).toMatchObject({ result: { structuredContent: { flows: expect.any(Array) } } })
@@ -176,8 +176,9 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(163)
+  expect(all).toHaveLength(164)
   expect(all).toEqual(expect.arrayContaining([
+    'clear_node_cache',
     'list_kv_keys', 'get_kv_key', 'set_kv_key', 'delete_kv_key',
     'set_environment_protection', 'set_environment_variable',
     'review_built_in_upgrade', 'apply_built_in_upgrade', 'review_package_dependencies', 'clean_up_package_executions',

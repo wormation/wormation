@@ -307,6 +307,20 @@ To reset across-run Remove Duplicates state for one node, call the
 generation in test and live runs,
 the same operation as **Clear data** in the node editor.
 
+For xref:nodes:nodes.adoc#cache[Cache], connect the frame's `body` port
+to the first private step and use main connections between steps. Route
+the frame's `main` output downstream. With `mode: "preserve"`, hits skip
+every action, including writes. Full saved manual runs use a separate
+cache per user. Use `mode: "lookup"` for per-item public HTTP enrichment.
+Use `get_run` to inspect
+`cache_summary` on the frame. To clear a published node, show the user the
+flow, node and live revision. Clearing also removes manual results for
+that revision. After confirmation call `clear_node_cache`
+with `flow_id`, `node_id`, `expected_published_version` and `confirm: true`.
+The tool requires `flows:write` and explicit tool access for delegated
+connections. A changed publication needs a new review. The response gives
+only `deleted_entries`; entries cannot be browsed.
+
 [#_read_long_results]
 === Read long results
 

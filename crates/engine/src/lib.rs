@@ -12,6 +12,7 @@ pub const MAX_LOOP_DEPTH: usize = 10;
 use serde::{Deserialize, Serialize};
 
 pub mod approval;
+pub mod cache;
 pub mod internal_table;
 pub mod iteration;
 pub mod link;
@@ -151,6 +152,9 @@ pub trait NodeCatalog {
     }
     fn check_config(&self, _node: &Node) -> Result<(), String> {
         Ok(())
+    }
+    fn check_cache_request(&self, _node: &Node) -> Result<(), String> {
+        Err("This catalog cannot validate Cache requests".into())
     }
     fn references(&self, _node: &Node) -> Vec<String> {
         Vec::new()
@@ -404,13 +408,23 @@ impl FlowDefinition {
         before: bool,
         pinned: bool,
     ) -> HashSet<&'a str> {
-        if pinned {
-            return trigger
+        let mut scope = if pinned {
+            trigger
                 .and_then(|id| self.pin_plan(id, target, !before))
                 .map(|p| p.steps)
-                .unwrap_or_default();
+                .unwrap_or_default()
+        } else {
+            self.run_scope(target, before)
+        };
+        // Invalid ownership is rejected by validation before any step runs.
+        if let Ok(owners) = self.cache_owners() {
+            for (step, frame) in owners {
+                if scope.contains(frame) {
+                    scope.insert(step);
+                }
+            }
         }
-        self.run_scope(target, before)
+        scope
     }
 
     /// Full validation: graph structure, node types, trigger roots, and
@@ -457,7 +471,10 @@ impl FlowDefinition {
         plan: Option<&PinPlan<'_>>,
         draft: bool,
     ) -> Result<Vec<&Node>, ValidationError> {
-        let order = self.execution_order()?;
+        let mut order = self.execution_order()?;
+        let mut bodies = self.private_bodies()?;
+        let owned = self.validate_caches(catalog, draft, target, &mut bodies)?;
+        order.retain(|node| !owned.contains(node.id.as_str()));
         let scope = target.map(|target| self.run_scope(target, stop_before));
         let mut output_ports = HashMap::new();
         for node in &self.nodes {
@@ -617,7 +634,6 @@ impl FlowDefinition {
             })
         })
         .map_err(ValidationError::Link)?;
-        let bodies = self.loop_bodies()?;
         if !bodies.is_empty() {
             let owners: HashMap<_, _> = bodies
                 .iter()
@@ -629,6 +645,9 @@ impl FlowDefinition {
                     reason,
                 };
                 let mut ancestor = owners.get(node.id.as_str());
+                if node.kind == cache::KIND && ancestor.is_some() {
+                    return Err(invalid("Cache cannot be nested in a loop".into()));
+                }
                 let mut depth = usize::from(node.kind == LOOP_KIND);
                 while let Some(id) = ancestor {
                     depth += 1;
@@ -683,8 +702,17 @@ impl FlowDefinition {
     /// Body edges describe ownership, not a second output of the parent run.
     /// Keep steps in the ordinary graph for versioning, permissions and exports.
     pub fn loop_bodies(&self) -> Result<HashMap<&str, Vec<&Node>>, ValidationError> {
+        let mut bodies = self.private_bodies()?;
+        for node in self.nodes.iter().filter(|n| n.kind == cache::KIND) {
+            bodies.remove(node.id.as_str());
+        }
+        Ok(bodies)
+    }
+
+    fn private_bodies(&self) -> Result<HashMap<&str, Vec<&Node>>, ValidationError> {
         let mut bodies = HashMap::new();
-        if !self.nodes.iter().any(|n| n.kind == LOOP_KIND) {
+        let container_kind = |n: &Node| matches!(n.kind.as_str(), LOOP_KIND | cache::KIND);
+        if !self.nodes.iter().any(container_kind) {
             return Ok(bodies);
         }
         let nodes: HashMap<_, _> = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
@@ -695,12 +723,17 @@ impl FlowDefinition {
             outgoing.entry(edge.from.as_str()).or_default().push(edge);
         }
         let mut owned = HashSet::new();
-        for container in self.nodes.iter().filter(|n| n.kind == LOOP_KIND) {
-            let invalid = || {
-                ValidationError::InvalidType {
+        for container in self.nodes.iter().filter(|n| container_kind(n)) {
+            let invalid = || ValidationError::InvalidType {
                 node: container.id.clone(),
-                reason: "Loop steps must form one private main-port chain without branches or shared inputs.".into(),
-            }
+                reason: format!(
+                    "{} steps must form one private main-port chain without branches or shared inputs.",
+                    if container.kind == cache::KIND {
+                        "Cache"
+                    } else {
+                        "Loop"
+                    }
+                ),
             };
             let mut steps = Vec::new();
             let mut starts = outgoing
@@ -725,8 +758,11 @@ impl FlowDefinition {
                     .get(step.id.as_str())
                     .into_iter()
                     .flatten()
-                    .filter(|e| step.kind != LOOP_KIND || e.from_port != "body");
+                    .filter(|e| !container_kind(step) || e.from_port != "body");
                 next = links.next();
+                if container.kind == cache::KIND && container_kind(step) {
+                    return Err(invalid());
+                }
                 if row_exists::branches(step) && next.is_some() {
                     return Err(ValidationError::InvalidType {
                         node: step.id.clone(),

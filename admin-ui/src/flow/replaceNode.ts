@@ -2,11 +2,11 @@ import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 
 import { connectionAvailable } from './connections'
 import { graphEdge, port, type NodeData } from './convert'
-import { GROUP, LOOP, type Wire } from './frames'
+import { GROUP, ownsBody, type Wire } from './frames'
 import { defaultConfig, ERROR, hiddenFromPicker, inputPorts, LINK_IN, LINK_OUT, MAIN, outputPorts } from './schema'
 
 export function replaceable(kind: string) {
-  return kind !== GROUP && kind !== LOOP && kind !== 'core.note'
+  return kind !== GROUP && !ownsBody(kind) && kind !== 'core.note'
 }
 
 export function replacementChoices(types: NodeType[], kind: string, trigger: boolean | undefined, inLoop: boolean) {

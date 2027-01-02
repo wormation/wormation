@@ -10,6 +10,7 @@ use super::*;
 
 mod agent_results;
 mod bookmark_sync;
+mod cache;
 mod document_conversion;
 mod document_retrieval;
 mod durable_approvals;

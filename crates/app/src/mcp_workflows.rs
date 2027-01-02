@@ -45,6 +45,22 @@ fn schema(tool: &Tool) -> Result<jsonschema::Validator> {
         .map_err(|error| Error::Invalid(format!("invalid input schema: {error}")))
 }
 
+/// Ownership edges are present in the graph but never produce result items.
+pub fn result_ports(
+    registry: &Registry,
+    definition: &FlowDefinition,
+    node: &wormation_engine::Node,
+) -> Vec<String> {
+    if definition.is_cache_body(&node.id) {
+        return Vec::new();
+    }
+    let mut ports = registry.output_ports(node);
+    if node.kind == wormation_engine::cache::KIND {
+        ports.retain(|port| port != "body");
+    }
+    ports
+}
+
 fn check_tool(registry: &Registry, definition: &FlowDefinition, tool: &Tool) -> Result<()> {
     flows::validate(registry, definition)?;
     let trigger = definition
@@ -55,7 +71,7 @@ fn check_tool(registry: &Registry, definition: &FlowDefinition, tool: &Tool) -> 
         .node(&tool.result_node)
         .filter(|node| !node.disabled)
         .ok_or_else(|| Error::Invalid("select an enabled result node for the tool".into()))?;
-    if !registry.output_ports(node).contains(&tool.result_port)
+    if !result_ports(registry, definition, node).contains(&tool.result_port)
         || !definition.path_to(&node.id).contains(trigger.id.as_str())
     {
         return Err(Error::Invalid(

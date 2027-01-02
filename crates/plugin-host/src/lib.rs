@@ -667,6 +667,90 @@ impl ComponentNode {
 
 #[async_trait]
 impl Node for ComponentNode {
+    async fn allows_cached_output(&self, config: &Value) -> bool {
+        let (Some((pool, tenant, installation)), Some(claim)) = (&self.installation, self.claim)
+        else {
+            return false;
+        };
+        if self.requires_credential_access() || self.check_config(config).is_err() {
+            return false;
+        }
+        let active = |operation| {
+            wormation_db::plugin_network::active_invocation(
+                pool,
+                *tenant,
+                *installation,
+                claim,
+                &self.descriptor.kind,
+                operation,
+            )
+        };
+        if !active(None).await.unwrap_or(false) {
+            return false;
+        }
+        if let Some(policy) = &self.policy {
+            for operation in policy.operations() {
+                if operation.starts_with("lookup:")
+                    || operation.starts_with("choices:")
+                    || operation == "http-alternative"
+                {
+                    continue;
+                }
+                if !active(Some(operation)).await.unwrap_or(false) {
+                    return false;
+                }
+            }
+        }
+        let Some(id) = config["credential"].as_str().filter(|s| !s.is_empty()) else {
+            return true;
+        };
+        let Ok(id) = id.parse() else { return false };
+        // Check the exact installation and link before the worker resolves
+        // an OAuth credential. Changes also invalidate pending fills.
+        match self.uses_http_alternative(id).await {
+            Err(_) => return false,
+            Ok(true) => return true,
+            Ok(false) => {}
+        }
+        let request = |recipe| {
+            wormation_db::plugin_network::for_request(
+                pool,
+                *tenant,
+                *installation,
+                Some(id),
+                recipe,
+                None,
+            )
+        };
+        if let Some(binding) = &self.binding {
+            for (recipe, approved) in &binding.types {
+                if *approved
+                    && request(Some(recipe.as_str()))
+                        .await
+                        .is_ok_and(|r| r.is_some())
+                    && wormation_db::plugin_links::allowed(pool, *tenant, id, recipe)
+                        .await
+                        .unwrap_or(false)
+                    && wormation_db::plugins::granted_recipe(pool, *tenant, recipe)
+                        .await
+                        .is_ok_and(|grant| {
+                            grant.is_some_and(|g| {
+                                g.recipe
+                                    .bindings
+                                    .iter()
+                                    .any(|b| b.kinds.contains(&self.guest_kind))
+                            })
+                        })
+                {
+                    return true;
+                }
+            }
+            false
+        } else {
+            self.credential && request(None).await.is_ok_and(|r| r.is_some())
+        }
+    }
+
     fn requires_credential_access(&self) -> bool {
         self.policy
             .as_ref()

@@ -1,5 +1,5 @@
 import { port } from './convert'
-import { LOOP, type Tile, type Wire } from './frames'
+import { ownsBody, type Tile, type Wire } from './frames'
 import { MAIN } from './schema'
 
 export type OutputOrder = {
@@ -14,7 +14,7 @@ export function outputOrder(source: Tile, edges: readonly Wire[], nodes: Readonl
   const slots: number[] = []
   for (let i = edges.length - 1; i >= 0; i--) {
     const edge = edges[i]
-    if (edge.source !== source.id || (source.data.type === LOOP && edge.sourceHandle === 'body')) continue
+    if (edge.source !== source.id || (ownsBody(source.data.type) && edge.sourceHandle === 'body')) continue
     slots.push(i)
   }
   if (slots.length < 2) return

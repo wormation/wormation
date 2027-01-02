@@ -36,6 +36,7 @@ service FlowService {
   rpc SaveFlow(SaveFlowRequest) returns (SaveFlowResponse);
   rpc CountNodeDedupData(CountNodeDedupDataRequest) returns (CountNodeDedupDataResponse);
   rpc ClearNodeDedupData(ClearNodeDedupDataRequest) returns (ClearNodeDedupDataResponse);
+  rpc ClearNodeCache(ClearNodeCacheRequest) returns (ClearNodeCacheResponse);
   // Preview a node ID change in an unsaved draft. Stores nothing.
   rpc ReviewNodeRename(ReviewNodeRenameRequest) returns (ReviewNodeRenameResponse);
   rpc ReviewPluginReplacement(ReviewPluginReplacementRequest) returns (ReviewPluginReplacementResponse);
@@ -1275,6 +1276,8 @@ message GetFlowRequest {
 
 message GetFlowResponse {
   Flow flow = 1;
+  // Node IDs in the live revision, even when the editor has a later draft.
+  repeated string published_cache_nodes = 2;
 }
 
 message CreateFlowRequest {
@@ -1333,6 +1336,19 @@ message CountNodeDedupDataRequest {
 message CountNodeDedupDataResponse {
   // Live (not yet expired) keys across every state generation and run mode.
   uint64 live_keys = 1;
+}
+
+message ClearNodeCacheRequest {
+  string flow_id = 1;
+  string node_id = 2;
+  // Specify exactly one target. Published clears include manual results at that revision.
+  int64 expected_published_version = 3;
+  // Clear only the caller's manual results for this saved draft.
+  int64 expected_draft_version = 4;
+}
+
+message ClearNodeCacheResponse {
+  uint64 deleted_entries = 1;
 }
 
 message ClearNodeDedupDataRequest {

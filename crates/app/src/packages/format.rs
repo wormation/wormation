@@ -332,6 +332,9 @@ pub fn member_is_supported(registry: &Registry, member: &bundles::Workflow) -> R
         ));
     }
     for node in &member.definition.nodes {
+        if node.kind == wormation_engine::cache::KIND {
+            return Err(invalid("Cache requires a standalone flow"));
+        }
         validate_local_node(registry, &member.name, node)?;
         let invalid_node = |message| {
             Error::Invalid(format!(

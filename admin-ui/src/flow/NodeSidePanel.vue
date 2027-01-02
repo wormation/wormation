@@ -32,6 +32,7 @@ import AgentTrace from './AgentTrace.vue'
 import { duration, formatTime, totalItems } from './runview'
 import { editorAssistant } from './assistant'
 import { categoryStyle } from './nodeCategories'
+import { cacheReason, lookupMode } from './cache'
 import { type Config, ERROR, legacyDatabase, outputPorts, rowExistsFilters } from './schema'
 import { expressionInputPage, expressionNodes, expressionRunFields, mappingTarget, type DataField, type InputPage, type InsertMapping } from './dataMapping'
 
@@ -60,6 +61,8 @@ const props = defineProps<{
   /** The debugged execution did not contain this node. */
   missing?: boolean
   canRunFrom?: boolean
+  cacheBody?: boolean
+  lookupBody?: boolean
   runError?: string
   name?: string
   pinned?: boolean
@@ -417,7 +420,13 @@ const usage = computed(() => {
         >
           {{ looking ? 'Looking for recent data…' : missing ? 'Not in this execution.' : 'No input data yet.' }}
         </p>
-        <template v-if="input?.value !== 'pinned'">
+        <p
+          v-if="cacheBody"
+          class="text-xs text-muted-foreground"
+        >
+          Load input and test the steps on the Cache frame.
+        </p>
+        <template v-else-if="input?.value !== 'pinned'">
           <Button
             size="sm"
             :variant="loadsInput ? 'default' : 'outline'"
@@ -623,6 +632,19 @@ const usage = computed(() => {
         class="mx-4 text-xs text-muted-foreground"
       >
         {{ totalItems(nodeState) }} items
+        <span
+          v-if="nodeState.cacheSummary"
+          class="block"
+        >
+          Cache · {{ nodeState.cacheSummary.hits }} hits · {{ nodeState.cacheSummary.misses }} misses ·
+          {{ nodeState.cacheSummary.reused }} reused · {{ nodeState.cacheSummary.bypasses }} bypassed ·
+          {{ nodeState.cacheSummary.skippedWrites }} skipped writes
+          <span
+            v-for="reason in nodeState.cacheSummary.reasons"
+            :key="reason"
+            class="block"
+          >{{ cacheReason(reason) }}</span>
+        </span>
         <code
           v-if="nodeState.pluginDigest"
           :title="nodeState.pluginDigest"
@@ -762,7 +784,10 @@ const usage = computed(() => {
             <SlidersHorizontal aria-hidden="true" />
             Parameters
           </TabsTrigger>
-          <TabsTrigger value="settings">
+          <TabsTrigger
+            v-if="!lookupBody && (nodeType?.type !== 'core.cache' || lookupMode(config))"
+            value="settings"
+          >
             <Settings aria-hidden="true" />
             Settings
           </TabsTrigger>
@@ -916,7 +941,10 @@ const usage = computed(() => {
           />
           <slot name="parameters" />
         </TabsContent>
-        <TabsContent value="settings">
+        <TabsContent
+          v-if="!lookupBody && (nodeType?.type !== 'core.cache' || lookupMode(config))"
+          value="settings"
+        >
           <NodeSettingsPanel
             :settings="settings"
             :can-emit-empty-success="!!nodeType && outputPorts(nodeType, config, undefined, runtimePorts).some((port) => port !== ERROR)"

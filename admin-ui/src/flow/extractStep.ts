@@ -2,12 +2,12 @@ import { create } from '@bufbuild/protobuf'
 import { FlowNodeSchema, FlowSchema, type Flow, type FlowNode, type NodeType } from '@/gen/wormation/v1/flow_pb'
 import { nextNodeId, parseConfig, port, toGraph } from './convert'
 import { activeExpression } from './fields/expressionLanguage'
-import { GROUP, LOOP } from './frames'
+import { CACHE, GROUP, LOOP } from './frames'
 import { ERROR, hasRuntimePorts, inputPorts, LINK_IN, LINK_OUT, MAIN, outputPorts, parameterExpression } from './schema'
 
 export function isProcessingStep(type: NodeType | undefined) {
   return !!type && !type.trigger && !type.type.startsWith('trigger.')
-    && ![GROUP, LOOP, 'core.note', LINK_IN, LINK_OUT].includes(type.type)
+    && ![GROUP, LOOP, CACHE, 'core.note', LINK_IN, LINK_OUT].includes(type.type)
 }
 
 // Match quoted strings as whole tokens so examples inside string literals are inert.
@@ -21,7 +21,7 @@ function nodeLiteral(token: string): string {
   return id
 }
 
-function checkReferences(node: FlowNode, id: string) {
+export function checkReferences(node: FlowNode, id: string, operation: 'extracting' | 'wrapping' | 'unwrapping' = 'extracting') {
   if (node.type === 'core.note') return
   const config = parseConfig(node.configJson)
   const moving = node.id === id
@@ -47,11 +47,14 @@ function checkReferences(node: FlowNode, id: string) {
           const target = literal ? nodeLiteral(literal) : undefined
           if (target === undefined ? !moving : moving === (target === id)) continue
           const reference = target === undefined ? token : `$('${target}')`
+          if (operation !== 'extracting') {
+            throw new Error(`Remove direct references to ${id} in “${label}” (${path}) before ${operation}.`)
+          }
           throw new Error(`“${label}” uses ${reference} in ${path}. Pass the value as an input item before extracting.`)
         }
       })
       if (unfinished && (moving || value.includes(id))) {
-        throw new Error(`Finish the expression in “${label}” (${path}) before extracting.`)
+        throw new Error(`Finish the expression in “${label}” (${path}) before ${operation}.`)
       }
     } else if (value && typeof value === 'object') {
       for (const [key, field] of Object.entries(value)) {

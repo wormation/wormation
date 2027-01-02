@@ -1,5 +1,6 @@
 = Utility
 
+* xref:nodes:utility/cache.adoc[Cache] (`core.cache`)
 * xref:nodes:utility/call-package-entry.adoc[Call Package Entry] (`core.callPackageEntry`)
 * xref:nodes:utility/conversation-reply.adoc[Reply to Conversation] (`core.conversationReply`)
 * xref:nodes:utility/execute-flow.adoc[Execute Flow] (`core.executeFlow`)

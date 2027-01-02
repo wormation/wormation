@@ -132,7 +132,7 @@ mod tests {
         let mut tools = wormation_mcp::management_tools();
         assert_eq!(
             tools.len(),
-            163,
+            164,
             "Review each changed tool for inclusion in the six narrower profiles before updating the catalogue count"
         );
         for publish in [Scope::FlowsWrite, Scope::Admin] {
@@ -166,6 +166,7 @@ mod tests {
                 );
                 assert_eq!(p.scopes.contains(&Scope::FlowsPurge), p.name == "Admin");
                 for tool in [
+                    "clear_node_cache",
                     "list_kv_keys",
                     "get_kv_key",
                     "set_kv_key",

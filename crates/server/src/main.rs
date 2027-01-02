@@ -1017,6 +1017,9 @@ async fn prune_execution_history(pool: PgPool) {
         if let Err(err) = wormation_recovery::snapshot::expire(&pool).await {
             tracing::warn!(%err,"tenant recovery cleanup failed");
         }
+        if let Err(err) = wormation_db::node_cache::prune(&pool).await {
+            tracing::warn!(%err, "pruning expired lookup results failed");
+        }
         if let Err(err) =
             wormation_db::workflow_state::prune_expired(&pool, retention::BATCH_SIZE).await
         {

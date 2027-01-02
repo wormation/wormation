@@ -31,6 +31,7 @@ pub mod maintenance;
 pub mod marketplace;
 pub mod mcp_oauth;
 pub mod mcp_workflows;
+pub mod node_cache;
 pub mod node_updates;
 pub mod notifications;
 pub mod oauth_apps;
@@ -190,6 +191,9 @@ pub fn pool_options(max_connections: u32) -> PgPoolOptions {
                     .execute(&mut *connection)
                     .await?;
                 sqlx::query("SET wormation.approval_version = '2'")
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query("SET wormation.node_cache = '2'")
                     .execute(&mut *connection)
                     .await?;
                 sqlx::query("SET wormation.shared_kv = '1'")

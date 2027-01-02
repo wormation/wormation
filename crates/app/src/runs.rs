@@ -217,7 +217,10 @@ async fn start_inner(
             "Upgrade all online workers before using pinned input",
         ));
     }
-    let table_scope = plan
+    let owners = definition
+        .cache_owners()
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut table_scope = plan
         .as_ref()
         .map(|p| p.steps.difference(&p.sources).copied().collect())
         .or_else(|| {
@@ -232,6 +235,13 @@ async fn start_inner(
                         .map(|target| definition.run_scope(target, true))
                 })
         });
+    if let Some(scope) = &mut table_scope {
+        for (&step, &frame) in &owners {
+            if scope.contains(frame) {
+                scope.insert(step);
+            }
+        }
+    }
     crate::internal_tables::check_execution_scope(
         pool,
         tenant,
@@ -245,9 +255,10 @@ async fn start_inner(
             || input.stop_before_target
             || input.breakpoint_nodes.len() > 50
             || input.breakpoint_nodes.iter().any(|id| {
-                definition
-                    .node(id)
-                    .is_none_or(|node| node.kind == "core.note")
+                owners.contains_key(id.as_str())
+                    || definition
+                        .node(id)
+                        .is_none_or(|node| node.kind == "core.note")
             }))
     {
         return Err(Error::Invalid(
@@ -331,7 +342,8 @@ async fn start_inner(
             tenant,
             definition.nodes.iter().filter(|n| {
                 plan.as_ref().is_none_or(|p| {
-                    p.steps.contains(n.id.as_str()) && !p.sources.contains(n.id.as_str())
+                    let id = owners.get(n.id.as_str()).copied().unwrap_or(&n.id);
+                    p.steps.contains(id) && !p.sources.contains(id)
                 })
             }),
         )
@@ -341,6 +353,11 @@ async fn start_inner(
         .await?;
     let reuse_target = historical.map(|source| source.node).or(input.target_node);
     let path = if let Some(target) = reuse_target {
+        if owners.contains_key(target) {
+            return Err(Error::Invalid(
+                "Run the Cache frame instead of an enclosed step".into(),
+            ));
+        }
         if definition.node(target).is_none() {
             return Err(Error::NotFound("target node"));
         }
@@ -350,7 +367,7 @@ async fn start_inner(
     };
     // Replayed ancestors, disabled steps and pinned data need no live credentials.
     let executing = definition.nodes.iter().filter(|node| {
-        let id = node.id.as_str();
+        let id = owners.get(node.id.as_str()).copied().unwrap_or(&node.id);
         if plan.as_ref().is_some_and(|p| !p.steps.contains(id)) {
             return false;
         }
@@ -651,6 +668,13 @@ fn compatible<'a>(
     let mut changed_pins = Vec::new();
     for id in path {
         let (a, b) = current.node(id).zip(old.node(id))?;
+        // A body is connected by an outgoing ownership edge, so path_to
+        // alone cannot detect an edited or reordered private step.
+        if a.kind == wormation_engine::cache::KIND
+            && current.cache_steps(id).ok()? != old.cache_steps(id).ok()?
+        {
+            return None;
+        }
         let source = plan.is_some_and(|p| p.sources.contains(id));
         if a.kind != b.kind
             || a.behavior_version != b.behavior_version
@@ -1111,7 +1135,17 @@ pub async fn node_data(
 
     let sources: Vec<Source> = match page.side {
         Side::Input => definition
-            .incoming(page.node)
+            .incoming(
+                definition
+                    .incoming(page.node)
+                    .find(|edge| {
+                        edge.from_port == "body"
+                            && definition
+                                .node(&edge.from)
+                                .is_some_and(|owner| owner.kind == wormation_engine::cache::KIND)
+                    })
+                    .map_or(page.node, |edge| edge.from.as_str()),
+            )
             .map(|edge| Source {
                 node_id: edge.from.clone(),
                 port: edge.from_port.clone(),

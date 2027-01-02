@@ -113,6 +113,8 @@ async fn restart_expires_abandoned_capture_without_touching_new_work(pool: PgPoo
 
 // Only these parent relations may be serialized. Sessions, authentication,
 // invitations, callback bindings, dispatch and worker leases are never copied.
+// node_cache_scopes and node_cache_entries are disposable. Restored
+// publications create new generations on their first eligible lookup.
 pub const TABLES: &[&str] = &[
     "tenants",
     "tenant_settings",

@@ -21,6 +21,7 @@ use crate::{
     binary::BinaryStore,
 };
 
+pub(crate) mod cache;
 mod file;
 mod pagination;
 
@@ -318,6 +319,31 @@ impl Config {
 
 #[async_trait]
 impl Node for HttpRequest {
+    async fn allows_cached_output(&self, config: &Value) -> bool {
+        let Some(raw) = config["url"].as_str() else {
+            return false;
+        };
+        // A runtime binding could replace the authority completely. Inline
+        // path/query templates are safe after a fixed authority delimiter.
+        if crate::has_parameter_expressions(config)
+            || raw.split_once("{{").is_some_and(|(prefix, _)| {
+                !prefix.split_once("://").is_some_and(|(_, rest)| {
+                    !rest.starts_with(['/', '\\']) && rest.contains(['/', '?', '#'])
+                })
+            })
+            || config["responseFormat"] == "binary"
+            || config["bodyType"] == "binary"
+        {
+            return false;
+        }
+        let Ok(url) = reqwest::Url::parse(raw) else {
+            return false;
+        };
+        self.options.allows(&url)
+            && (!self.options.deny_private_networks
+                || cache::Lookup::authorize_url(&url).await.is_ok())
+    }
+
     fn descriptor(&self) -> NodeDescriptor {
         let body = &["json", "raw"];
         let mut fields = vec![
@@ -818,7 +844,18 @@ impl HttpRequest {
         bytes_left: &mut usize,
     ) -> Result<Response, String> {
         let paginated = cfg.pagination.paginate;
-        let (mut resp, encoded) = self.send(cfg, request, credential).await?;
+        let (resp, encoded) = self.send(cfg, request, credential).await?;
+        Self::parse_response(cfg, resp, encoded, credential, bytes_left, paginated).await
+    }
+
+    async fn parse_response(
+        cfg: &Config,
+        mut resp: reqwest::Response,
+        encoded: Option<Zeroizing<String>>,
+        credential: Option<&Resolved>,
+        bytes_left: &mut usize,
+        paginated: bool,
+    ) -> Result<Response, String> {
         let redactor = credential.map(|auth| {
             auth.secrets
                 .redactor(&[encoded.as_deref().map_or("", String::as_str)])

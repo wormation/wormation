@@ -145,6 +145,7 @@ fn output(value: Value) -> Tool {
 fn example_configs_match_builtin_nodes() {
     let registry = wormation_nodes::Registry::with_builtins(&Default::default());
     for kind in [
+        "core.cache",
         "core.set",
         "core.if",
         "core.filter",
@@ -166,6 +167,7 @@ fn config_example(kind: &str) -> Option<Value> {
     let condition =
         || json!({"conditions":[{"left":"{{ $json.age }}","operator":"gte","right":"18"}]});
     Some(match kind {
+        "core.cache" => json!({"mode":"preserve","ttlSeconds":3600}),
         "core.set" => {
             json!({"assignments":[{"name":"message","value":"Hello"}],"keepOnlySet":true})
         }
@@ -1261,6 +1263,14 @@ struct CreateFlow {
 struct DedupNode {
     flow_id: String,
     node_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ClearCache {
+    flow_id: String,
+    node_id: String,
+    expected_published_version: i64,
+    confirm: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3131,6 +3141,8 @@ impl Mcp {
             "inputs": node.inputs, "outputs": node.outputs, "dynamic_outputs":node.dynamic_outputs,
             "trigger_input": node.trigger_input(),
             "presets": match node.kind.as_ref() {
+                "core.cache" => json!([{"name":"Cache","config":config_example("core.cache"),"body":"Connect from_port=body to one processing step or a private main-port chain. main returns the last output for the full input batch. Hits skip all actions including writes, and concurrent misses or retries may repeat them. Full saved manual runs use a separate cache per user."},
+                    {"name":"Per-item HTTP lookup","config":{"mode":"lookup","inputs":["sku"],"ttlSeconds":3600,"resultField":"product"},"body":"One private core.http@2 anonymous HTTPS GET with responseFormat=json and query sku={{ $json.sku }}. List bindings in first-use order. Only public, fresh JSON objects are reusable."}]),
                 "core.loop" => json!([{"name":"Loop over items","aliases":["For each","Split in batches"],"config":{"batchSize":1,"execution":"sequential","output":"items"},"body":"Use from_port=body to start a private chain; main is Done. Nested loops own their own body."}]),
                 "core.http" => json!([{"name":"Sequential batches","config":{"batching":"sequential","batchSize":5,"batchPauseMs":1000}},{"name":"Parallel batches","config":{"batching":"parallel","batchSize":5,"batchConcurrency":5,"batchPauseMs":0}}]),
                 _ => json!([]),
@@ -4091,6 +4103,39 @@ impl Mcp {
             .await
             .map_err(app_error)?;
         output(json!({"deleted": true}))
+    }
+
+    #[tool(
+        description = "Clear live and manual results for one Cache node at the published revision. Confirm explicitly with the current published version. The next run executes the enclosed steps, including writes.",
+        annotations(
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn clear_node_cache(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<ClearCache>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        if !input.confirm {
+            return Err(ErrorData::invalid_params(
+                "Confirm clearing live and manual cache entries",
+                None,
+            ));
+        }
+        let deleted = flows::clear_node_cache(
+            &self.pool,
+            tenant,
+            id(&input.flow_id)?,
+            &input.node_id,
+            input.expected_published_version,
+            actor(&parts),
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({"deleted_entries":deleted}))
     }
 
     #[tool(
@@ -5155,6 +5200,7 @@ impl Mcp {
             "id": node.node_id, "status": node.status.as_str(), "item_counts": node.item_counts.0,
             "error": node.error, "attempts": node.attempts, "error_count": node.error_count,
             "usage": node.usage.map(|usage| usage.0),
+            "cache_summary": node.cache_summary.map(|summary| summary.0),
         })).collect();
         output(json!({"run": run_info(&run), "nodes": nodes}))
     }
@@ -5995,7 +6041,7 @@ impl Mcp {
             }
             if matches!(
                 kind,
-                "core.internal_table" | "core.loop" | "ai.decide" | "ai.yesNo"
+                "core.internal_table" | "core.loop" | "core.cache" | "ai.decide" | "ai.yesNo"
             ) {
                 node.check_config(config)
                     .map_err(|error| ErrorData::invalid_params(error, None))?;
@@ -6022,6 +6068,21 @@ impl Mcp {
             insertion = insertion.map(|v| v - 1).filter(|v| *v > 0);
         }
         output["insertionVersion"] = json!(insertion);
+        if kind == wormation_engine::cache::KIND {
+            output["bodyExample"] = json!({
+                "steps":[{"id":"prepare","type":"core.noop"},{"id":"finish","type":"core.noop"}],
+                "edges":[{"from":"cache","from_port":"body","to":"prepare"},{"from":"prepare","to":"finish"}],
+                "warning":"Hits skip every action, including writes and messages."
+            });
+            output["lookupExample"] = json!({
+                "frame":{"mode":"lookup","inputs":["sku"],"ttlSeconds":3600,"resultField":"product"},
+                "from_port": "body", "type": "core.http", "behavior_version": 2,
+                "config": {
+                    "method": "GET", "url": "https://catalog.example.org/product",
+                    "responseFormat": "json", "query": [{"name": "sku", "value": "{{ $json.sku }}"}]
+                }
+            });
+        }
         if kind == "core.log" && version == Some(3) {
             output["configExamples"] = json!([{
                 "level":"warning","message":"Order {{ $json.id }}: {{ $json.reason }}",

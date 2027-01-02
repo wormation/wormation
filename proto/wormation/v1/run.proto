@@ -290,6 +290,16 @@ message NodeRunState {
   string usage_json = 11;
   string reused_from = 12;
   string plugin_digest = 13;
+  CacheSummary cache_summary = 14;
+}
+
+message CacheSummary {
+  uint32 hits = 1;
+  uint32 misses = 2;
+  uint32 reused = 3;
+  uint32 bypasses = 4;
+  uint32 skipped_writes = 5;
+  repeated string reasons = 6;
 }
 
 message RunState {

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Cache:** Wrap one processing step or a connected chain to reuse its
+  final output for matching input batches. Full manual runs of a saved
+  draft use a separate cache per user. Choose HTTP lookup mode to enrich
+  each item separately. Inspect hits, set expiry and clear results from
+  the frame menu.
+
 ## [0.86.0] - 2027-01-02
 
 ### Added

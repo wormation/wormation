@@ -15,6 +15,7 @@ use crate::{
 
 fn gated_kinds() -> impl Iterator<Item = &'static str> {
     [
+        wormation_engine::cache::KIND,
         wormation_engine::state::KV_KIND,
         "core.code",
         "core.set",
@@ -39,7 +40,10 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
 fn gated_version(kind: &str) -> u32 {
     if matches!(
         kind,
-        link::OUT_KIND | link::IN_KIND | wormation_engine::state::KV_KIND
+        link::OUT_KIND
+            | link::IN_KIND
+            | wormation_engine::state::KV_KIND
+            | wormation_engine::cache::KIND
     ) {
         1
     } else if let Some(version) = row_exists::filter_version(kind) {
@@ -143,6 +147,36 @@ pub async fn clear_node_dedup_data(
     let row = get(pool, tenant, flow).await?;
     require_dedup_node(&row, node)?;
     Ok(wormation_db::workflow_state::clear_keys(pool, tenant, flow, node).await?)
+}
+
+pub async fn clear_manual_node_cache(
+    pool: &PgPool,
+    tenant: Uuid,
+    flow: Uuid,
+    node: &str,
+    version: i64,
+    actor: Uuid,
+) -> Result<u64> {
+    get(pool, tenant, flow).await?;
+    wormation_db::node_cache::clear_manual(pool, tenant, flow, node, version, actor)
+        .await?
+        .ok_or(Error::Conflict("Saved Cache changed. Reload the flow."))
+}
+
+pub async fn clear_node_cache(
+    pool: &PgPool,
+    tenant: Uuid,
+    flow: Uuid,
+    node: &str,
+    version: i64,
+    actor: Option<Uuid>,
+) -> Result<u64> {
+    get(pool, tenant, flow).await?;
+    wormation_db::node_cache::clear(pool, tenant, flow, node, version, actor)
+        .await?
+        .ok_or(Error::Conflict(
+            "Published Cache changed. Reload the flow and confirm again.",
+        ))
 }
 
 pub struct TriggerStatus {
@@ -828,6 +862,11 @@ fn apply_edits(
                     ));
                 }
                 if gated.contains(&kind.as_str()) && gated_version(&kind) == 1 {
+                    if kind == wormation_engine::cache::KIND {
+                        return Err(Error::Conflict(
+                            "Upgrade all online workers before adding Cache",
+                        ));
+                    }
                     if kind == wormation_engine::state::KV_KIND {
                         return Err(Error::Conflict(
                             "Upgrade all online workers before adding KV Store",
@@ -947,12 +986,14 @@ fn apply_edits(
 }
 
 fn reorder_outputs(graph: &mut FlowDefinition, node: &str, targets: &[String]) -> Result<()> {
-    let is_loop =
-        graph.node(node).ok_or_else(|| missing(node))?.kind == wormation_engine::LOOP_KIND;
+    let owns_body = matches!(
+        graph.node(node).ok_or_else(|| missing(node))?.kind.as_str(),
+        wormation_engine::LOOP_KIND | wormation_engine::cache::KIND
+    );
     let mut slots = Vec::new();
     let mut by_target = HashMap::new();
     for (index, edge) in graph.edges.iter().enumerate() {
-        if edge.from != node || (is_loop && edge.from_port == "body") {
+        if edge.from != node || (owns_body && edge.from_port == "body") {
             continue;
         }
         if by_target.insert(edge.to.as_str(), index).is_some() {

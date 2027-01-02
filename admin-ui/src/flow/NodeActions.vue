@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeftRight, CircleDot, Copy, CopyPlus, Ellipsis, PanelRight, Pin, PinOff, Play, Power, PowerOff, Repeat, SkipForward, StepForward, Trash2, Workflow } from '@lucide/vue'
+import { ArrowLeftRight, CircleDot, Copy, CopyPlus, DatabaseBackup, Ellipsis, PanelRight, Pin, PinOff, Play, Power, PowerOff, Repeat, SkipForward, StepForward, Trash2, Workflow } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -29,6 +29,8 @@ const props = defineProps<{
   nodeDisabled: boolean
   canBreak?: boolean
   canLoop?: boolean
+  canCache?: boolean
+  canClearCache?: boolean
   canExtract?: boolean
   extractionBlocked?: boolean
   canReplace?: boolean
@@ -43,6 +45,8 @@ const emit = defineEmits<{
   duplicate: []
   replace: []
   loop: []
+  cache: []
+  'clear-cache': []
   extract: []
   convert: []
   'toggle-disabled': []
@@ -100,6 +104,13 @@ const itemClass = 'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5
             <PanelRight /> Open details
           </DropdownMenuItem>
           <template v-if="!readonly">
+            <DropdownMenuItem
+              v-if="canClearCache"
+              :class="itemClass"
+              @select="emit('clear-cache')"
+            >
+              <DatabaseBackup /> Clear cache
+            </DropdownMenuItem>
             <DropdownMenuItem
               v-if="conversion"
               :class="itemClass"
@@ -194,6 +205,13 @@ const itemClass = 'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5
               @select="emit('extract')"
             >
               <Workflow /> Extract as sub-flow…
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canCache"
+              :class="itemClass"
+              @select="emit('cache')"
+            >
+              <DatabaseBackup /> Wrap in Cache
             </DropdownMenuItem>
             <DropdownMenuItem
               v-if="canLoop"

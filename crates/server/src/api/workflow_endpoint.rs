@@ -12,7 +12,6 @@ use super::{
     pb::{self, workflow_endpoint_service_server::WorkflowEndpointService},
 };
 use crate::{AppState, auth};
-use wormation_engine::NodeCatalog;
 
 const PAGE_SIZE: usize = 20;
 
@@ -142,7 +141,7 @@ impl WorkflowEndpointService for WorkflowEndpointApi {
             let item = pb::WorkflowEndpointTargetNode {
                 id: node.id.clone(),
                 name,
-                ports: registry.output_ports(node),
+                ports: app::result_ports(&registry, &definition, node),
             };
             if node.kind == "trigger.start" {
                 response.triggers.push(item);

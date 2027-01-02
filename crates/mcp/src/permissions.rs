@@ -76,6 +76,7 @@ reviewed_tools! {
         | "update_flow_tags"
         | "update_flow_icon"
         | "clear_node_dedup_data"
+        | "clear_node_cache"
         | "set_workflow_variable"
         | "delete_workflow_variable"
         | "list_environments"

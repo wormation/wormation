@@ -154,6 +154,112 @@ xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs] and executio
 |Turn CSV into items or export items as a CSV binary object. See <<csv-nodes>>.
 |===
 
+[#cache]
+== Cache one step or a chain
+
+*Cache* can wrap a single processing step or a connected sequence such
+as Adobe Commerce → Edit Fields. By default, *Preserve output* returns
+the items from the last step. A hit skips the entire sequence.
+
+. Open a node's actions or Shift-click connected steps and right-click
+  the selection. Choose *Wrap in Cache*. To start from an empty frame,
+  add *Cache* from the palette and use *+* inside it to add each step.
+. Keep one path through the main ports. Leave triggers, branches, merges,
+  waits, approvals, workflow calls and other containers outside. Pass
+  values into the frame as item fields. Enclosed steps can refer to
+  earlier steps in the same frame. Use the frame output downstream.
+. Set *Expires after* between one second and 24 hours. Configure retries
+  and timeouts on individual steps.
+. Save and click *Execute* twice within the expiry period using identical
+  ordered input items. Check the counts on the frame. The first
+  batch can show one miss, the second one hit. Changing an input field
+  or item order creates a different batch. *Unwrap Cache* restores the
+  steps to the main path. Disabling the frame skips all steps and passes
+  its input through unchanged.
+
+WARNING: A hit skips writes, email and other actions. Concurrent misses,
+retries and manual runs can repeat them. Only cache results safe to share
+across matching runs for the chosen lifetime. The author sets this lifetime
+for the entire output, including results from plugins, SQL, HTTP or AI.
+Changes at the source, to the clock or to shared workflow state may
+remain invisible until expiry or clear.
+
+Full manual runs use your own cache for the saved draft, even before
+publication. Live triggers use separate entries. Unsaved changes, pinned
+data, breakpoints, partial runs, retries of earlier runs and history
+replays bypass the manual cache. The worker also runs the steps when an
+access check cannot establish reuse, including protected connections,
+development plugins, externally managed secrets and agents that use
+tools, skills or conversation memory. Credential, plugin
+grant and network allowlist changes invalidate preserved outputs across
+the tenant. A resumed chain continues from its checkpoints. Errors and
+outputs over 16 KiB including item ancestry bypass storage. A result
+containing a run's binary file reference also bypasses storage. Use
+`$run.input` to include the workflow input in the key. A reference to
+`$run.id` bypasses reuse.
+
+=== Enrich each item with a public HTTP lookup
+
+Two orders for the same product can share a catalog response while keeping
+their own quantities. Use this mode for public reference data only. Keep
+secrets and personal data out of URLs, query parameters and responses.
+
+. Configure *HTTP Request* v2 with a fixed public HTTPS URL, *GET*, no
+  authentication and *JSON* response format. Leave headers, body, raw
+  data, batching and pagination off. Use the query rows for parameters.
+. Set `sku` to `{{ $json.sku }}`. Add `store` and `locale` if the response
+  varies by them. Only literal text and whole top-level field bindings
+  are supported. Each input must be a string, number or boolean.
+. Choose *Wrap in Cache* on the request. Set *Output mode*
+  to *Enrich each item · HTTP lookup*. Review the inferred inputs.
+  Alternatively, add *Cache* from the palette, select this mode and
+  click *Add HTTP Request* inside it.
+. Set *Result field* to `product` and *Expires after* to one hour.
+  An order `{"sku":"A","qty":3}` and a response `{"price":12}` produce
+  `{"sku":"A","qty":3,"product":{"price":12}}`. The field replaces any
+  existing `product`. Use `$json.product.price` downstream.
+
+Use the frame for retries, timeouts and error handling. *Unwrap Cache*
+restores direct HTTP output. Disabling the frame passes through the
+original items without making requests. The same manual cache rules
+apply in both modes. Child runs bypass storage.
+
+=== How to read HTTP lookup counts
+
+Publish and activate the flow. Send three orders with SKUs A, B and A.
+The first batch can show two *misses* (fresh requests) and one *reused*
+item (the second A). Repeat while both entries are fresh to see three
+*hits*, even on another worker. Hits leave the expiry unchanged.
+Concurrent runs and retries can still send duplicate requests.
+
+The endpoint must return HTTP 200 and one JSON object. The lifetime is
+1–86,400 seconds, capped by remaining HTTP freshness. Require
+`Cache-Control: public, max-age=600` or another positive max-age.
+The worker accounts for `Age`, `Date`, a shorter `s-maxage` and time in
+transit. Missing or conflicting policy, private responses, `no-store`,
+`no-cache`, `Vary`, `Set-Cookie` or an object over 16 KiB cause *bypasses*:
+each order still gets its response. Split inputs over 100 items upstream.
+Use at most 16 distinct fields and 4 KiB of projected input per item.
+
+=== Storage and clearing in both modes
+
+Entries can outlive execution history. Saving a new draft clears manual
+entries while live triggers keep using the published revision. Publishing,
+rolling back or archiving resets both caches.
+
+Right-click the Cache frame or open its *…* menu and choose *Clear cache*.
+You can also use *Frame settings*. For an unpublished draft this clears
+only your manual entries. If the saved draft is the published revision,
+confirm the revision to clear live and manual results for that node.
+An in-flight lookup can still finish using its earlier result.
+Clearing leaves retained run data intact. The MCP tool `clear_node_cache`
+requires flow write access, the published revision and `confirm: true`.
+
+The limits are 1,000 entries per node and 10,000 entries or 64 MiB per
+tenant. A *skipped write* leaves the successful output intact. This can
+happen at quota, after a clear or when another worker filled the entry.
+Use xref:nodes:nodes.adoc#kv-store[KV Store] for values shared across flows.
+
 [#kv-store]
 == KV Store
 

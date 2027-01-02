@@ -31,6 +31,7 @@ pub use builtin::mcp::{discover_mcp_tools, inspect_mcp_server, try_mcp_tool};
 pub use builtin::network::NetworkPolicy;
 pub use builtin::parsers::{preview_document, xml_text, xml_values};
 pub use builtin::{HttpOptions, SHELL_KIND, download_metadata, is_public};
+pub use builtin::{Lookup, LookupResult};
 pub use json_template::JsonTemplate;
 pub use parameters::{execute_with_parameters, has_parameter_expressions, parameter_input_port};
 pub use wormation_engine::MAIN_PORT as MAIN;
@@ -259,7 +260,7 @@ impl NodeContext<'_> {
     }
 
     /// For nodes that return every main input unchanged, in input order.
-    fn pass_through_main(&mut self) -> Items {
+    pub fn pass_through_main(&mut self) -> Items {
         let items = self.take_main();
         let mut sources = self.output_sources();
         if sources.track() {
@@ -389,6 +390,12 @@ impl NodeDescriptor {
 
 #[async_trait]
 pub trait Node: Send + Sync {
+    /// Recheck worker-local restrictions that may differ between runs.
+    /// False always executes the ordinary node with its full authorization.
+    async fn allows_cached_output(&self, _config: &Value) -> bool {
+        !self.requires_credential_access()
+    }
+
     fn runtime_kind(&self) -> &'static str {
         "native"
     }
@@ -614,6 +621,10 @@ impl Registry {
     pub fn versioned_descriptors(&self) -> Vec<(NodeDescriptor, Option<u32>, bool)> {
         let mut result = Vec::new();
         for descriptor in self.descriptors() {
+            // Cache has no unversioned behavior.
+            if descriptor.kind == wormation_engine::cache::KIND && !self.versioned_writes() {
+                continue;
+            }
             if let Some(versions) = self.versions.get(&descriptor.kind) {
                 for (&version, implementation) in versions {
                     result.push((
@@ -761,6 +772,11 @@ impl Registry {
 }
 
 impl NodeCatalog for Registry {
+    fn check_cache_request(&self, node: &wormation_engine::Node) -> Result<(), String> {
+        self.check_node(node)?;
+        Lookup::validate(&node.config)
+    }
+
     fn check_node(&self, node: &wormation_engine::Node) -> Result<(), String> {
         self.check(&node.kind)?;
         if let Some(version) = node.behavior_version

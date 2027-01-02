@@ -57,6 +57,7 @@ impl ServerHandler for Mcp {
             let read = tenant(parts, Scope::FlowsRead).is_ok();
             tools.retain(|t| match t.name.as_ref() {
                 "create_environment" | "set_environment_protection" => admin,
+                "clear_node_cache" => tenant(parts, Scope::FlowsWrite).is_ok(),
                 "set_environment_variable" => {
                     admin || tenant(parts, Scope::EnvironmentVariablesWrite).is_ok()
                 }

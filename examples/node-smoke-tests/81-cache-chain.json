@@ -1,0 +1,28 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "4d95a579-9940-4b67-8ea4-bd04f86367ed",
+    "name": "81 · Cache a filtered calculation",
+    "credentials": [],
+    "settings": {"tags":["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"calculate","type":"core.cache","behaviorVersion":1,"position":{"x":250,"y":-80},
+          "config":{"mode":"preserve","ttlSeconds":3600}},
+        {"id":"filter","type":"core.filter","position":{"x":300,"y":0},
+          "config":{"conditions":{"conditions":[{"left":"{{ $json.sku }}","operator":"stringEquals","right":"Pencil"}]}}},
+        {"id":"price","type":"core.set","position":{"x":520,"y":0},
+          "config":{"assignments":[{"name":"total","value":"{{ $json.qty * 3 }}"}]}},
+        {"id":"orders","type":"core.noop","position":{"x":900,"y":0},"config":{}}
+      ],
+      "edges":[
+        {"from":"start","to":"calculate"},
+        {"from":"calculate","from_port":"body","to":"filter"},
+        {"from":"filter","to":"price"},
+        {"from":"calculate","to":"orders"}
+      ]
+    }
+  }]
+}

@@ -13,6 +13,7 @@ use wormation_nodes::{BuiltinOptions, Registry};
 
 mod approvals;
 mod budget;
+mod cache;
 mod cleanup;
 mod internal_tables;
 mod links;
@@ -2731,6 +2732,31 @@ async fn check_scoped_mcp_roundtrip(pool: PgPool) {
         .structured_content
         .unwrap();
     let dedup_id: Uuid = dedup["id"].as_str().unwrap().parse().unwrap();
+    let mut clear = json!({"flow_id":dedup["id"], "node_id":"suppress",
+        "expected_published_version":1,"confirm":true});
+    assert!(
+        reader_client
+            .call_tool(tool("clear_node_cache", clear.clone()))
+            .await
+            .tool_error()
+            .contains("flows:write")
+    );
+    clear["confirm"] = json!(false);
+    assert!(
+        writer_client
+            .call_tool(tool("clear_node_cache", clear.clone()))
+            .await
+            .tool_error()
+            .contains("Confirm")
+    );
+    clear["confirm"] = json!(true);
+    assert!(
+        writer_client
+            .call_tool(tool("clear_node_cache", clear))
+            .await
+            .tool_error()
+            .contains("Published Cache changed")
+    );
     sqlx::query(
         "INSERT INTO workflow_dedup_keys (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
          VALUES ($1, $2, 'suppress', false, 1, sha256(convert_to('mcp', 'UTF8')), now() + interval '1 hour')",

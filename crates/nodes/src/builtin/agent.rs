@@ -248,6 +248,16 @@ fn agent_tools(value: &Value, skills: &Value) -> Result<Vec<ToolSpec>, NodeError
 
 #[async_trait]
 impl Node for Agent {
+    async fn allows_cached_output(&self, config: &Value) -> bool {
+        // A tool can depend on live grants or a separately published flow.
+        // Conversation memory belongs to its session and changes on each turn.
+        agent_tools(&config["tools"], &config["skills"]).is_ok_and(|tools| tools.is_empty())
+            && config["sessionKey"]
+                .as_str()
+                .is_none_or(|key| key.trim().is_empty())
+            && config["$expressions"]["sessionKey"].is_null()
+    }
+
     fn descriptor(&self) -> NodeDescriptor {
         let mut node = descriptor(
             "ai.agent",

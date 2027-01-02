@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { Handle, NodeResizer, Position, type ResizeParams, useVueFlow } from '@xyflow/vue'
-import { ChevronDown, ChevronRight, Group, Plus, Repeat, Settings2, Ungroup } from '@lucide/vue'
+import { ChevronDown, ChevronRight, DatabaseBackup, Group, Plus, Repeat, Settings2, Ungroup } from '@lucide/vue'
 import { computed, inject, nextTick, ref, watch } from 'vue'
 import { runClient } from '@/api/client'
+import { OnError } from '@/gen/wormation/v1/flow_pb'
 import { useRunStore } from '@/stores/run'
 import { canvasRun } from './nodeData'
-import { LOOP, LOOP_AXIS_OFFSET, type Tile } from './frames'
+import { CACHE, LOOP, LOOP_AXIS_OFFSET, type Tile } from './frames'
 import { controlled } from './iteration'
+import { lookupMode } from './cache'
 
 const props = defineProps<{ node: Pick<Tile, 'id' | 'data' | 'width' | 'height' | 'selected'>; count: number; readonly: boolean; total?: number }>()
 const emit = defineEmits<{ toggle: []; edit: []; add: [HTMLElement]; unwrap: []; 'resize-start': [ResizeParams]; 'resize-end': [ResizeParams] }>()
 const loop = computed(() => props.node.data.type === LOOP)
+const cache = computed(() => props.node.data.type === CACHE)
+const title = computed(() => props.node.data.name || (cache.value ? 'Cache' : loop.value ? 'Loop over items' : 'Node group'))
 const cfg = computed(() => props.node.data.config)
 const collapsed = computed(() => cfg.value.collapsed === true)
 const size = computed(() => Number(cfg.value.batchSize ?? 1))
@@ -50,9 +54,9 @@ function add(event: MouseEvent) {
   <section
     class="frame canvas-node-colors group/canvas-node"
     :style="{ '--axis': `calc(50% - ${collapsed ? 0 : LOOP_AXIS_OFFSET}px)` }"
-    :class="{ loop, collapsed, selected: node.selected }"
-    :data-tone="loop ? 'teal' : cfg.color"
-    :aria-label="node.data.name || (loop ? 'Loop over items' : 'Node group')"
+    :class="{ loop: loop || cache, collapsed, selected: node.selected }"
+    :data-tone="loop || cache ? 'teal' : cfg.color"
+    :aria-label="title"
   >
     <header class="frame-heading">
       <button
@@ -63,11 +67,24 @@ function add(event: MouseEvent) {
       >
         <component :is="collapsed ? ChevronRight : ChevronDown" />
       </button>
-      <component :is="loop ? Repeat : Group" />
+      <component :is="cache ? DatabaseBackup : loop ? Repeat : Group" />
       <div class="min-w-0 flex-1">
-        <strong class="block truncate text-sm">{{ node.data.name || (loop ? 'Loop over items' : 'Node group') }}</strong>
+        <strong class="block truncate text-sm">{{ title }}</strong>
         <div class="truncate text-xs text-muted-foreground">
-          <template v-if="loop && controlled(node.data)">
+          <template v-if="cache">
+            {{ node.data.disabled ? 'Disabled · Pass through' : `Up to ${cfg.ttlSeconds} s` }}
+            <template v-if="!node.data.disabled">
+              · {{ lookupMode(cfg) ? cfg.resultField ?? 'result' : `${count} ${count === 1 ? 'step' : 'steps'}` }}
+            </template>
+            <template v-if="state?.cacheSummary">
+              · {{ state.cacheSummary.hits }} {{ state.cacheSummary.hits === 1 ? 'hit' : 'hits' }}
+              · {{ state.cacheSummary.misses }} {{ state.cacheSummary.misses === 1 ? 'miss' : 'misses' }}
+              <template v-if="state.cacheSummary.bypasses">
+                · {{ state.cacheSummary.bypasses }} bypassed
+              </template>
+            </template>
+          </template>
+          <template v-else-if="loop && controlled(node.data)">
             {{ cfg.mode === 'pagination' ? `Pagination · ${cfg.source ?? 'Choose source'} → ${cfg.port ?? 'output'}` : `Condition · ${cfg.check === 'while' ? 'While' : 'Until'}` }}
           </template>
           <template v-else-if="loop">
@@ -86,7 +103,7 @@ function add(event: MouseEvent) {
       <button
         v-if="!readonly"
         class="nodrag"
-        :title="loop ? 'Unwrap loop' : 'Ungroup nodes'"
+        :title="cache ? 'Unwrap Cache' : loop ? 'Unwrap loop' : 'Ungroup nodes'"
         @click.stop="emit('unwrap')"
       >
         <Ungroup />
@@ -100,9 +117,9 @@ function add(event: MouseEvent) {
       </button>
       <slot />
     </header>
-    <template v-if="loop">
+    <template v-if="loop || cache">
       <NodeResizer
-        v-if="!readonly && !collapsed && node.data.frameMinimum"
+        v-if="loop && !readonly && !collapsed && node.data.frameMinimum"
         :is-visible="node.selected"
         :min-width="node.data.frameMinimum.width"
         :min-height="node.data.frameMinimum.height"
@@ -132,19 +149,32 @@ function add(event: MouseEvent) {
         class="body-port"
         :connectable="false"
       />
+      <template v-if="cache && node.data.settings?.onError === OnError.ERROR_OUTPUT">
+        <Handle
+          id="error"
+          title="Error"
+          type="source"
+          :position="Position.Right"
+          class="error-port"
+        />
+        <span
+          v-if="!collapsed"
+          class="done error-port"
+        >Error</span>
+      </template>
       <span
         v-if="!collapsed"
         class="done"
       >Done</span>
       <button
-        v-if="!collapsed && !readonly"
+        v-if="!collapsed && !readonly && (!cache || !lookupMode(cfg) || !count)"
         class="add nodrag nopan"
         :class="{ empty: !count }"
-        aria-label="Add step inside loop"
+        :aria-label="cache ? lookupMode(cfg) ? 'Add HTTP Request' : 'Add step inside Cache' : 'Add step inside loop'"
         @click.stop="add"
       >
         <Plus /> <template v-if="!count">
-          Add a step or drop a node here
+          {{ cache && lookupMode(cfg) ? 'Add HTTP Request' : 'Add a step or drop a node here' }}
         </template>
       </button>
     </template>
@@ -198,6 +228,7 @@ button:hover { background: var(--accent); }
 .frame :deep(.vue-flow__handle) { top: var(--axis); z-index: 6; }
 .frame :deep(.body-port) { left: 4px; right: auto; opacity: 0; pointer-events: none; }
 .done { position: absolute; top: var(--axis); transform: translateY(-50%); right: 14px; font-size: 11px; }
+.frame :deep(.vue-flow__handle.error-port), .frame .done.error-port { top: calc(var(--axis) + 22px); color: var(--destructive); }
 .add { position: absolute; right: 60px; top: calc(var(--axis) - 14px); font-size: 13px; border: 1px dashed var(--tone); background: var(--card); }
 .empty { position: absolute; inset: 72px 28px 32px; text-align: center; align-content: center; }
 .progress { position: absolute; bottom: 4px; left: 12px; font-size: 12px; }

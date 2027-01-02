@@ -23,6 +23,37 @@ pub struct Start;
 
 pub struct InlineLoop(pub u32);
 
+pub struct Cache;
+
+#[async_trait]
+impl Node for Cache {
+    fn descriptor(&self) -> NodeDescriptor {
+        let mut node = descriptor(
+            wormation_engine::cache::KIND,
+            "Cache",
+            "Utility",
+            "Reuse the output of one step or a connected chain. Saved manual runs use a separate cache per user.",
+            "database-backup",
+            json!({"fields":[
+                {"name":"mode","label":"Output","type":"string","default":"preserve","runtimeExpression":false},
+                {"name":"inputs","label":"Cache inputs","type":"json","default":[],"runtimeExpression":false},
+                {"name":"ttlSeconds","label":"Expires after (seconds)","type":"number","default":3600,"runtimeExpression":false},
+                {"name":"resultField","label":"Result field","type":"string","default":"result","runtimeExpression":false}
+            ]}),
+        );
+        node.outputs.push("body".into());
+        node
+    }
+    fn check_config(&self, value: &Value) -> Result<(), String> {
+        wormation_engine::cache::Config::parse(value).map(|_| ())
+    }
+    async fn execute(&self, _: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Err(NodeError::Config(
+            "Cache requires the workflow executor".into(),
+        ))
+    }
+}
+
 pub struct Group;
 
 #[async_trait]

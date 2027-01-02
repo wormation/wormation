@@ -661,7 +661,28 @@ impl FlowService for FlowApi {
             flow.folder_id = folder.id.to_string();
             flow.folder_path = folder.path;
         }
-        Ok(Response::new(pb::GetFlowResponse { flow: Some(flow) }))
+        let published_cache_nodes = if flow.published_version > 0
+            && principal.allows(Scope::FlowsWrite)
+            && flow
+                .nodes
+                .iter()
+                .any(|n| n.r#type == wormation_engine::cache::KIND)
+        {
+            wormation_db::node_cache::published_nodes(
+                &self.state.pool,
+                principal.tenant_id,
+                id,
+                flow.published_version,
+            )
+            .await
+            .map_err(db_err)?
+        } else {
+            Vec::new()
+        };
+        Ok(Response::new(pb::GetFlowResponse {
+            flow: Some(flow),
+            published_cache_nodes,
+        }))
     }
 
     async fn create_flow(
@@ -853,6 +874,53 @@ impl FlowService for FlowApi {
         .await
         .map_err(app_err)?;
         Ok(Response::new(pb::CountNodeDedupDataResponse { live_keys }))
+    }
+
+    async fn clear_node_cache(
+        &self,
+        req: Request<pb::ClearNodeCacheRequest>,
+    ) -> Result<Response<pb::ClearNodeCacheResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::FlowsWrite)?;
+        let input = req.get_ref();
+        let flow = parse_id(&input.flow_id)?;
+        let deleted_entries = match (
+            input.expected_published_version,
+            input.expected_draft_version,
+        ) {
+            (published, 0) if published > 0 => {
+                application::clear_node_cache(
+                    &self.state.pool,
+                    principal.tenant_id,
+                    flow,
+                    &input.node_id,
+                    published,
+                    principal.user_id,
+                )
+                .await
+            }
+            (0, draft) if draft > 0 => {
+                application::clear_manual_node_cache(
+                    &self.state.pool,
+                    principal.tenant_id,
+                    flow,
+                    &input.node_id,
+                    draft,
+                    principal
+                        .user_id
+                        .ok_or_else(|| Status::permission_denied("Manual cache requires a user"))?,
+                )
+                .await
+            }
+            _ => {
+                return Err(Status::invalid_argument(
+                    "Specify one saved or published Cache version",
+                ));
+            }
+        }
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ClearNodeCacheResponse {
+            deleted_entries,
+        }))
     }
 
     async fn clear_node_dedup_data(
@@ -1377,7 +1445,12 @@ impl FlowService for FlowApi {
                     })
                     .collect()
             } else {
-                registry.descriptors().into_iter().map(describe).collect()
+                registry
+                    .descriptors()
+                    .into_iter()
+                    .filter(|node| node.kind != wormation_engine::cache::KIND)
+                    .map(describe)
+                    .collect()
             },
         }))
     }

@@ -2,6 +2,8 @@ import type { Edge, Node } from '@xyflow/vue'
 import type { EdgeData, NodeData } from './convert'
 
 export const LOOP = 'core.loop'
+export const CACHE = 'core.cache'
+export const ownsBody = (kind: string) => kind === LOOP || kind === CACHE
 export const GROUP = 'core.group'
 export type Tile = Node<NodeData>
 export type Wire = Edge<EdgeData>
@@ -9,7 +11,7 @@ export type Wire = Edge<EdgeData>
 // Keep the connector row above the caption and iteration footer.
 export const LOOP_AXIS_OFFSET = 24
 function connectorY(tile: Tile) {
-  if (tile.data.type !== LOOP) return 44
+  if (!ownsBody(tile.data.type)) return 44
   return (tile.height ?? 0) / 2 - (tile.data.config.collapsed ? 0 : LOOP_AXIS_OFFSET)
 }
 
@@ -64,9 +66,9 @@ export function arrangeFrames(nodes: Tile[], edges: Wire[]) {
   }
   const parent = new Map<string, string>()
   const children = new Map<string, string[]>()
-  const frames = nodes.filter(n => n.data.type === LOOP || n.data.type === GROUP)
-  for (const frame of [...frames.filter(n => n.data.type === LOOP), ...frames.filter(n => n.data.type === GROUP)]) {
-    const ids = frame.data.type === LOOP ? steps(frame.id, edges) : members(frame)
+  const frames = nodes.filter(n => ownsBody(n.data.type) || n.data.type === GROUP)
+  for (const frame of [...frames.filter(n => ownsBody(n.data.type)), ...frames.filter(n => n.data.type === GROUP)]) {
+    const ids = ownsBody(frame.data.type) ? steps(frame.id, edges) : members(frame)
     const owned: string[] = []
     for (const id of ids) {
       if (parent.has(id) || !byId.has(id) || byId.get(id)?.data.type === GROUP) continue
@@ -90,7 +92,7 @@ export function arrangeFrames(nodes: Tile[], edges: Wire[]) {
       const child = byId.get(id)
       return child ? [visit(child, hide || collapsed, depth + 1)] : []
     })
-    const loop = n.data.type === LOOP
+    const loop = ownsBody(n.data.type)
     const above = Math.max(44, ...row.map(connectorY))
     const below = Math.max(114, ...row.map(t => (t.height ?? 158) - connectorY(t)))
     const minHeight = 2 * Math.max(76 + above + LOOP_AXIS_OFFSET, below + 52 - LOOP_AXIS_OFFSET)

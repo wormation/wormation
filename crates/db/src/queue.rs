@@ -977,6 +977,7 @@ async fn expire_breakpoints(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> R
 /// Status of one node in a run; small, never contains item data.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct NodeState {
+    pub cache_summary: Option<Json<crate::node_cache::Summary>>,
     pub plugin_digest: Option<String>,
     pub node_id: String,
     pub status: RunStatus,
@@ -1005,7 +1006,7 @@ pub async fn node_states<'e>(
 ) -> Result<Vec<NodeState>> {
     Ok(sqlx::query_as(
         "SELECT node_id, status, item_counts, error, resume_at, started_at, finished_at,
-                attempts, error_count, retry_at, reused_from, usage, plugin_digest
+                attempts, error_count, retry_at, reused_from, usage, plugin_digest, cache_summary
          FROM node_runs WHERE tenant_id = $1 AND run_id = $2 ORDER BY started_at, node_id",
     )
     .bind(tenant)

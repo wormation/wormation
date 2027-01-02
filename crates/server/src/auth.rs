@@ -241,6 +241,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/ReviewNodeRename"
         | "/wormation.v1.FlowService/CountNodeDedupData"
         | "/wormation.v1.FlowService/ClearNodeDedupData"
+        | "/wormation.v1.FlowService/ClearNodeCache"
         | "/wormation.v1.FlowService/ReviewPluginReplacement"
         | "/wormation.v1.FlowService/SaveFlowFolder"
         | "/wormation.v1.FlowService/DeleteFlowFolder"
@@ -953,10 +954,11 @@ mod tests {
     }
 
     #[test]
-    fn clearing_node_dedup_data_requires_flow_write() {
+    fn clearing_node_state_requires_flow_write() {
         let paths = [
             "/wormation.v1.FlowService/CountNodeDedupData",
             "/wormation.v1.FlowService/ClearNodeDedupData",
+            "/wormation.v1.FlowService/ClearNodeCache",
         ];
         let mut principal = Principal {
             user_id: Some(Uuid::new_v4()),
@@ -975,6 +977,8 @@ mod tests {
         assert!(paths.iter().all(|path| !permitted(path, &principal)));
         principal.role = Role::Editor;
         assert!(paths.iter().all(|path| permitted(path, &principal)));
+        principal.api_token.as_mut().unwrap().scopes = [Scope::FlowsRead].into();
+        assert!(paths.iter().all(|path| !permitted(path, &principal)));
     }
 
     #[test]

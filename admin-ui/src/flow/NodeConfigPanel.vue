@@ -11,6 +11,7 @@ import KvValueInput from '@/components/KvValueInput.vue'
 import { encodeKvValue, kvHint, kvPreviewIssue, kvText, kvTypes } from '@/lib/kvValue'
 import { fixedValue, isExpression } from './fields/expressionValue'
 import { mappingContext } from './fields/mapping'
+import { expressionInputPage } from './dataMapping'
 import { changeMode, loopContext, loopFields } from './iteration'
 
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -65,6 +66,8 @@ const DocumentFlow = defineAsyncComponent(() => import('./fields/DocumentFlow.vu
 const MappingEditor = defineAsyncComponent(() => import('./fields/MappingEditor.vue'))
 const StickyNoteEditor = defineAsyncComponent(() => import('./fields/StickyNoteEditor.vue'))
 const documentOpen = ref(false)
+
+import { lookupMode } from './cache'
 
 const props = defineProps<{ nodeId: string; nodeName?: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string; codeLine?: number; codeError?: string }>()
 const emit = defineEmits<{ 'update:config': [Config]; 'code-line-shown': []; 'flush-note': []; 'use-inline-loop': [] }>()
@@ -363,6 +366,27 @@ watch(
   { immediate: true },
 )
 const context = inject(mappingContext, undefined)
+const cacheUnit = ref(1)
+function changeCacheMode(event: Event) {
+  if (!(event.target instanceof HTMLSelectElement)) return
+  const select = event.target
+  const mode = select.value
+  select.value = lookupMode(props.config) ? 'lookup' : 'preserve'
+  change({ mode })
+}
+const cacheSample = inject(expressionInputPage, undefined)
+const overwritesField = computed(() => {
+  const field = String(props.config.resultField ?? 'result')
+  return cacheSample?.value?.items.some(item => item && typeof item === 'object' && Object.hasOwn(item, field))
+})
+watch(() => props.nodeId, () => {
+  const ttl = Number(props.config.ttlSeconds)
+  cacheUnit.value = ttl % 3600 === 0 ? 3600 : ttl % 60 === 0 ? 60 : 1
+}, { immediate: true })
+function setCacheField(event: Event, field: 'ttlSeconds' | 'resultField') {
+  if (!(event.target instanceof HTMLInputElement)) return
+  set(field, field === 'ttlSeconds' ? event.target.valueAsNumber * cacheUnit.value : event.target.value)
+}
 const storedDedupScope = computed(() => {
   if (props.nodeType?.type !== 'core.deduplicate') return undefined
   const scope = value('scope')
@@ -506,6 +530,98 @@ function applyExpanded() {
         :readonly="readonly"
         @update:model-value="emit('update:config', $event)"
       />
+      <div
+        v-else-if="!showJson && nodeType?.type === 'core.cache'"
+        class="grid gap-3 text-sm"
+      >
+        <label>Output mode
+          <select
+            :value="lookupMode(config) ? 'lookup' : 'preserve'"
+            class="mt-1 w-full rounded border bg-background p-1"
+            :disabled="readonly"
+            @change="changeCacheMode"
+          >
+            <option value="preserve">
+              Preserve output
+            </option>
+            <option value="lookup">
+              Enrich each item · HTTP lookup
+            </option>
+          </select>
+        </label>
+        <template v-if="lookupMode(config)">
+          <p>Use a fixed public HTTPS GET returning one JSON object. Map inputs in Query parameters. Never include secrets.</p>
+          <p>Cache inputs: <strong>{{ Array.isArray(config.inputs) && config.inputs.length ? config.inputs.join(', ') : 'Fixed URL' }}</strong></p>
+        </template>
+        <template v-else>
+          <p>Matching input batches reuse the last step’s output. Changing an item or its position starts a new batch.</p>
+          <p>A hit skips every step, including writes and messages.</p>
+          <p class="text-xs text-muted-foreground">
+            Concurrent misses and retries can repeat actions. Only store results safe to share across matching runs.
+          </p>
+        </template>
+        <label>Expires after
+          <input
+            class="ml-1 w-20 rounded border p-1"
+            type="number"
+            :min="1"
+            :max="86400 / cacheUnit"
+            :value="Number(config.ttlSeconds) / cacheUnit"
+            :disabled="readonly"
+            @change="setCacheField($event, 'ttlSeconds')"
+          >
+        </label>
+        <select
+          v-model="cacheUnit"
+          aria-label="Expiry unit"
+          class="rounded border bg-background p-1"
+          :disabled="readonly"
+        >
+          <option :value="1">
+            Seconds
+          </option>
+          <option :value="60">
+            Minutes
+          </option>
+          <option :value="3600">
+            Hours
+          </option>
+        </select>
+        <label v-if="lookupMode(config)">Result field
+          <input
+            class="w-full rounded border p-1"
+            :value="config.resultField ?? 'result'"
+            :disabled="readonly"
+            @input="setCacheField($event, 'resultField')"
+          >
+        </label>
+        <p
+          v-if="lookupMode(config) && overwritesField"
+          role="alert"
+        >
+          This field already exists in the sample and will be overwritten.
+        </p>
+        <p
+          v-if="lookupMode(config)"
+          class="text-xs text-muted-foreground"
+        >
+          Replaces this field on each item.
+          The response must allow public caching with max-age, which can shorten the lifetime.
+          Cookies, Vary, private responses and results over 16 KiB bypass storage.
+        </p>
+        <p class="text-xs text-muted-foreground">
+          Save and execute the full flow twice to test your own cache. Live triggers use separate entries.
+          Results up to 16 KiB can outlive run history. Disabling Cache skips the steps and passes input through.
+        </p>
+        <Button
+          v-if="!readonly && context?.clearCache"
+          type="button"
+          variant="outline"
+          @click="context.clearCache(nodeId)"
+        >
+          Clear cache
+        </Button>
+      </div>
       <template v-else-if="!showJson">
         <AgentPreview
           v-if="!readonly && context?.previewDraft && visible.some(f=>f.widget==='agentTools')"

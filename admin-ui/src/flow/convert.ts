@@ -6,7 +6,7 @@ import { type Flow, FlowEdgeSchema, FlowNodeSchema, type NodeSettings } from '@/
 
 import { type Config, ERROR, MAIN } from './schema'
 import { noteSize } from './stickyNote'
-import { absolute, arrangeFrames, GROUP, LOOP } from './frames'
+import { absolute, arrangeFrames, GROUP, ownsBody } from './frames'
 
 // Type aliases (not interfaces) so they satisfy xyflow's Record<string, unknown>.
 export type NodeData = {
@@ -95,7 +95,7 @@ export function toGraph(flow: Pick<Flow, 'nodes' | 'edges'>): { nodes: Node<Node
     }),
     edges: flow.edges.map((e) => graphEdge(e.from, e.fromPort, e.to, e.toPort)),
   }
-  return flow.nodes.some(n => n.type === LOOP || n.type === GROUP) ? arrangeFrames(graph.nodes, graph.edges) : graph
+  return flow.nodes.some(n => ownsBody(n.type) || n.type === GROUP) ? arrangeFrames(graph.nodes, graph.edges) : graph
 }
 
 export function fromGraph(nodes: Node<NodeData>[], edges: Edge<EdgeData>[]) {

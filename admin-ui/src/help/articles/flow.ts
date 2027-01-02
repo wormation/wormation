@@ -507,6 +507,26 @@ export default {
       ],
     },
     {
+      title: 'Cache one step or a chain',
+      steps: [
+        'Shift-click connected processing steps and right-click the selection → Wrap in Cache. For one step, use its Node actions menu. You can also add Cache from the palette and use + inside the frame for each step.',
+        'Keep Preserve output to reuse the last step’s items for the same ordered batch. For example, connect Adobe Commerce → Edit Fields. Keep triggers, branches and workflow controls outside the frame.',
+        'A hit skips every enclosed step, including writes and messages. Misses and retries can repeat them. Set Expires after to at most 24 hours. Results up to 16 KiB can outlive run history. Only cache data safe to share across matching runs.',
+        'Save the draft and click Execute twice with the same input before expiry. Look for a miss followed by a hit. Each user has a separate manual cache. Unsaved changes, pins, breakpoints and partial runs bypass it.',
+        'Open Node actions on the frame and choose Clear cache. For an unpublished draft this clears your manual results. If the saved revision is published, confirm to clear live and manual results for that revision. Unwrap Cache keeps the steps and their settings.',
+      ],
+    },
+    {
+      title: 'Reuse a public HTTP lookup',
+      steps: [
+        'Use HTTP Request v2 with a fixed public HTTPS GET and JSON response. Put sku = {{ $json.sku }} in Query parameters. Leave credentials, headers, body, raw data, batching and pagination off. Never include secrets.',
+        'Choose Wrap in Cache. In Frame settings, change Output mode to Enrich each item · HTTP lookup. Check the inputs and set Result field to product. Each order keeps its quantity and gets a product object, replacing any existing product. Change downstream expressions to $json.product.price.',
+        'Set Expires after to at most 24 hours. The endpoint must return one object with Cache-Control: public and a positive max-age. The shorter lifetime wins. Cookies, Vary, private responses and objects over 16 KiB bypass storage.',
+        'Execute the saved flow twice to see misses, duplicates reused within a batch and hits on the next run. Publishing starts a separate live cache. Disabling the frame skips HTTP entirely.',
+        'Results can outlive run history. Open the published Cache and confirm Clear cache to fetch fresh data next time. Publishing also resets the cache. Unwrap Cache to return the HTTP response directly.',
+      ],
+    },
+    {
       title: 'Share a setting or cache a lookup',
       steps: [
         'Open KV and create a key called orders.pageSize. Use {{ kv(\'orders.pageSize\') ?? 25 }} to read it in a workflow field. Preview uses the current shared value, even with input from a past run.',

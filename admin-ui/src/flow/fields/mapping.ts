@@ -12,6 +12,7 @@ export type Table = { id: string; name: string; config: Config; direction: 'sour
 export const mappingContext: InjectionKey<Readonly<Ref<{
   resultFields?: Field[]
   newNode?: boolean
+  clearCache?: (nodeId: string) => Promise<void>
   previewDraft?: () => Flow
   flowId: string; flowName?: string; tables: Table[]; unconfiguredOutputs: string[]; unconfiguredInternal: string[]; mappedKeys: Set<string>
 }>>> = Symbol('mapping')

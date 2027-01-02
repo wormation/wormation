@@ -2,6 +2,27 @@
 
 As a tenant admin or owner, import these flow bundles using **Admin settings → Environments → Flow bundles → Import bundle**.
 
+## Cache
+
+Import [81 · Cache a filtered calculation](81-cache-chain.json) with versioned
+writes enabled. Run with `[{"sku":"Pen","qty":1},{"sku":"Pencil","qty":3}]`.
+The frame runs Filter → Edit Fields and returns one Pencil order with
+`total: 9`. Save and execute twice: expect a miss, then a hit. Choose
+**Clear cache** in the frame menu and expect a miss. With a live webhook
+trigger using raw items, publish and activate. Send the same batch twice.
+Expect one miss, then one hit with the same output. Change either quantity
+to get another miss. A batch containing only pens returns no items.
+
+Import [80 · Cache public product details](80-cache.json) with versioned
+writes enabled. Replace the example URL with your own public HTTPS endpoint
+returning a JSON object and `Cache-Control: public, max-age=600`.
+Use `[{"store":"us","locale":"en","sku":"A","qty":1},{"store":"us","locale":"en","sku":"A","qty":3}]`.
+Save and run manually twice. Expect one request and one reuse, then two
+hits. Both runs return two orders with their
+original quantities and `product` attached. With a live webhook trigger
+using raw items, publish and activate. Send the same orders twice: expect
+one miss and one reuse, then two hits. Clear cache and repeat.
+
 ## KV Store
 
 Import [79 · KV Store round trip](79-kv-store.json) in a disposable tenant.

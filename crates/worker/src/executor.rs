@@ -27,6 +27,7 @@ const RUN_TIMEOUT: &str = "run exceeded its timeout";
 const MAX_LINEAGE_SOURCES: usize = 64;
 
 mod batches;
+mod cache;
 mod dedup;
 mod internal_table;
 mod lineage;
@@ -231,6 +232,15 @@ impl Execution<'_> {
         } else {
             None
         };
+        if run
+            .stop_node
+            .as_deref()
+            .is_some_and(|id| definition.is_cache_body(id))
+        {
+            return Ok(Outcome::Failed(
+                "Run the Cache frame instead of an enclosed step".into(),
+            ));
+        }
         let validation = match (run.stop_node.as_deref(), plan.as_ref()) {
             (Some(target), Some(plan)) => definition.validate_pin_plan(self.registry, target, plan),
             (Some(target), _) if run.stop_before_target => {
@@ -508,6 +518,14 @@ impl Execution<'_> {
         trace: &mut trace::Capture<'_>,
     ) -> anyhow::Result<Step> {
         let _timer = metrics::node_timer(&node.kind);
+        if node.kind == wormation_engine::cache::KIND
+            && let Ok(cfg) = wormation_engine::cache::Config::parse(&node.config)
+            && cfg.mode == wormation_engine::cache::Mode::Preserve
+        {
+            return self
+                .execute_cached_chain(node, edges, previous, trace, cfg)
+                .await;
+        }
         let pinned = self.info.manual && !node.pin_data.is_empty();
         if !pinned && wormation_triggers::subflow::is_batched(node) {
             return self.execute_batches(node, edges, previous, trace).await;
@@ -736,6 +754,7 @@ impl Execution<'_> {
             let execution = tracing::info_span!(target: "wormation", "execute",
                 wormation.node.attempt = attempt, wormation.node.resumed = resumed,
                 error.type = field::Empty, otel.status_code = field::Empty);
+            let mut cache_write = None;
             let (result, timed_out) = tokio::select! {
                 biased;
                 result = self.wait_for_cancel() => {
@@ -758,6 +777,11 @@ impl Execution<'_> {
                     }
                     if pinned {
                         return Ok(NodeResult::Output(node.pin_data.clone()));
+                    }
+                    if node.kind == wormation_engine::cache::KIND {
+                        let (output, pending, ttl) = self.lookup(node, context).await?;
+                        cache_write = Some((pending, ttl));
+                        return Ok(output);
                     }
                     if let Some(error) = budget_error {
                         return Err(NodeError::Execution(error.into()));
@@ -1128,6 +1152,21 @@ impl Execution<'_> {
             {
                 output.insert(MAIN.into(), vec![json!({})]);
             }
+            let transaction = if let Some((pending, ttl)) = cache_write.filter(|_| error_count == 0)
+            {
+                let mut tx = self.pool.begin().await?;
+                self.cache_scope(node)
+                    .checkpoint(&mut tx, pending, ttl)
+                    .await?;
+                if expired(deadline) {
+                    return Ok(Step::Failed(
+                        "Cache checkpoint exceeded its deadline".into(),
+                    ));
+                }
+                Some(tx)
+            } else {
+                None
+            };
             return self
                 .store_output(
                     node,
@@ -1141,7 +1180,7 @@ impl Execution<'_> {
                         ..Default::default()
                     },
                     trace,
-                    None,
+                    transaction,
                 )
                 .await;
         }
