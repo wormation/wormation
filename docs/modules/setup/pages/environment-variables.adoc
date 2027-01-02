@@ -226,6 +226,13 @@ Review links require the assigned member's session even if a notice arrives late
 |Offers a browser form to create the first administrator. Enable it only while access is private.
 See xref:setup:install-docker.adoc#_one_time_browser_setup[One-time browser setup].
 
+|`WORMATION_PASSKEYS_ENABLED`
+|`false`
+|Server
+|Allows users with local passwords to register and sign in with passkeys.
+Set `WORMATION_PUBLIC_BASE_URL` to the same HTTPS Admin UI origin on every server.
+See xref:setup:team-access.adoc#_sign_in_with_a_passkey[Sign in with a passkey].
+
 |`WORMATION_PUBLISH_ADMIN_ONLY`
 |`false`
 |Server

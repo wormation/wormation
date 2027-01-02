@@ -4,6 +4,74 @@ use wormation_db::team::AccessChannel;
 
 use super::pb::{self, auth_service_server::AuthService};
 use crate::{AppState, auth};
+use wormation_auth::{
+    passkeys::{Error as PasskeyError, RelyingParty},
+    token_hash,
+};
+use wormation_db::{
+    Uuid,
+    passkeys::{Browser, Change, Outcome},
+};
+
+const ATTEMPT_COOKIE: &str = "__Host-wormation-passkey";
+
+fn unavailable() -> Status {
+    Status::unavailable("Passkey service unavailable.")
+}
+fn rejected() -> Status {
+    Status::permission_denied("Passkey verification failed. Try again.")
+}
+fn passkey_error(error: PasskeyError) -> Status {
+    match error {
+        PasskeyError::Unavailable => unavailable(),
+        PasskeyError::Full => Status::resource_exhausted("Too many passkeys or pending attempts."),
+        PasskeyError::Rejected => rejected(),
+    }
+}
+
+fn name(input: &str) -> Result<&str, Status> {
+    let value = input.trim();
+    if !(1..=64).contains(&value.chars().count()) || value.chars().any(char::is_control) {
+        return Err(Status::invalid_argument(
+            "Enter a passkey name of 1–64 characters.",
+        ));
+    }
+    Ok(value)
+}
+
+fn browser<T>(req: &Request<T>) -> Result<Browser, Status> {
+    let headers = req.metadata().clone().into_headers();
+    let cookie = auth::cookie(&headers, auth::SESSION_COOKIE).ok_or_else(rejected)?;
+    Ok(Browser {
+        user: auth::session_user(req)?,
+        tenant: auth::tenant(req)?,
+        session_hash: token_hash(cookie),
+    })
+}
+
+fn set_cookie<T>(response: &mut Response<T>, name: &str, value: &str, ttl: u64, http_only: bool) {
+    let cookie = auth::cookie_value(name, value, ttl, http_only);
+    response.metadata_mut().append(
+        "set-cookie",
+        cookie
+            .to_str()
+            .expect("ASCII cookie")
+            .parse()
+            .expect("cookie metadata"),
+    );
+}
+
+fn login_response(session: &wormation_auth::LoginSession, browser: bool) -> pb::LoginResponse {
+    pb::LoginResponse {
+        token: if browser {
+            String::new()
+        } else {
+            session.token.clone()
+        },
+        user: Some(identity_pb(&session.identity)),
+        tenant_selection_required: matches!(session.identity, AuthIdentity::Unselected(_)),
+    }
+}
 
 pub struct AuthApi {
     state: AppState,
@@ -11,6 +79,47 @@ pub struct AuthApi {
 }
 
 impl AuthApi {
+    fn rp(&self) -> Result<&RelyingParty, Status> {
+        self.state.passkeys.as_deref().ok_or_else(unavailable)
+    }
+
+    async fn recheck(
+        &self,
+        actor: &Browser,
+        password: String,
+        registering: bool,
+    ) -> Result<(), Status> {
+        let limiter = &self.state.login_limiter;
+        let key = format!("passkey-change:{}", actor.user);
+        if !limiter.check(&key) {
+            return Err(Status::resource_exhausted(
+                "Too many attempts. Try again later.",
+            ));
+        }
+        let Some((hash, local)) = actor
+            .account(&self.state.pool)
+            .await
+            .map_err(|_| unavailable())?
+        else {
+            return Err(rejected());
+        };
+        if registering && !local {
+            return Err(rejected());
+        }
+        if password.is_empty()
+            || password.len() > 1024
+            || !tokio::task::spawn_blocking(move || {
+                wormation_auth::verify_password(&hash, &password)
+            })
+            .await
+            .map_err(|_| unavailable())?
+        {
+            return Err(Status::permission_denied("Check your current password."));
+        }
+        limiter.reset(&key);
+        Ok(())
+    }
+
     pub fn new(state: AppState, browser_setup: bool) -> Self {
         Self {
             state,
@@ -172,18 +281,7 @@ impl AuthService for AuthApi {
         {
             Some(session) => {
                 self.state.login_limiter.reset(&key);
-                let mut response = Response::new(pb::LoginResponse {
-                    token: if req.browser_session {
-                        String::new()
-                    } else {
-                        session.token.clone()
-                    },
-                    user: Some(identity_pb(&session.identity)),
-                    tenant_selection_required: matches!(
-                        session.identity,
-                        AuthIdentity::Unselected(_)
-                    ),
-                });
+                let mut response = Response::new(login_response(&session, req.browser_session));
                 if req.browser_session {
                     attach_cookies(&mut response, &session);
                 }
@@ -191,6 +289,168 @@ impl AuthService for AuthApi {
             }
             None => Err(Status::unauthenticated("invalid email or password")),
         }
+    }
+
+    async fn begin_passkey_login(
+        &self,
+        _: Request<pb::BeginPasskeyLoginRequest>,
+    ) -> Result<Response<pb::BeginPasskeyLoginResponse>, Status> {
+        let secret = wormation_auth::new_token();
+        let options = self
+            .rp()?
+            .begin_login(&self.state.pool, &token_hash(&secret))
+            .await
+            .map_err(passkey_error)?;
+        let mut response = Response::new(pb::BeginPasskeyLoginResponse {
+            attempt_id: options.id.to_string(),
+            options_json: options.json,
+        });
+        set_cookie(&mut response, ATTEMPT_COOKIE, &secret, 300, true);
+        Ok(response)
+    }
+
+    async fn finish_passkey_login(
+        &self,
+        req: Request<pb::FinishPasskeyLoginRequest>,
+    ) -> Result<Response<pb::FinishPasskeyLoginResponse>, Status> {
+        let headers = req.metadata().clone().into_headers();
+        let binding = auth::cookie(&headers, ATTEMPT_COOKIE)
+            .filter(|c| c.len() == 64)
+            .ok_or_else(rejected)?;
+        let input = req.into_inner();
+        let id = Uuid::parse_str(&input.attempt_id).map_err(|_| rejected())?;
+        let session = self
+            .rp()?
+            .finish_login(
+                &self.state.pool,
+                &token_hash(binding),
+                id,
+                &input.credential_json,
+            )
+            .await
+            .map_err(|error| {
+                tracing::warn!(
+                    action = "auth.passkey_login_failed",
+                    "passkey sign-in failed"
+                );
+                passkey_error(error)
+            })?;
+        let mut response = Response::new(pb::FinishPasskeyLoginResponse {
+            login: Some(login_response(&session, true)),
+        });
+        attach_cookies(&mut response, &session);
+        set_cookie(&mut response, ATTEMPT_COOKIE, "", 0, true);
+        Ok(response)
+    }
+
+    async fn list_passkeys(
+        &self,
+        req: Request<pb::ListPasskeysRequest>,
+    ) -> Result<Response<pb::ListPasskeysResponse>, Status> {
+        let actor = browser(&req)?;
+        let pool = &self.state.pool;
+        let can_register = self.state.passkeys.is_some()
+            && actor
+                .account(pool)
+                .await
+                .map_err(|_| unavailable())?
+                .is_some_and(|(_, local)| local);
+        let passkeys = actor
+            .list(pool)
+            .await
+            .map_err(|_| unavailable())?
+            .into_iter()
+            .map(|p| pb::Passkey {
+                id: p.id.to_string(),
+                name: p.name,
+                created_at: p.created_at.to_rfc3339(),
+                last_used_at: super::convert::time(p.last_used_at),
+                current: p.current,
+            })
+            .collect();
+        Ok(Response::new(pb::ListPasskeysResponse {
+            passkeys,
+            can_register,
+        }))
+    }
+
+    async fn begin_passkey_registration(
+        &self,
+        req: Request<pb::BeginPasskeyRegistrationRequest>,
+    ) -> Result<Response<pb::BeginPasskeyRegistrationResponse>, Status> {
+        let actor = browser(&req)?;
+        let email = auth::principal(&req)?.email.clone();
+        let input = req.into_inner();
+        let label = name(&input.name)?;
+        self.recheck(&actor, input.password, true).await?;
+        let options = self
+            .rp()?
+            .begin_registration(&self.state.pool, &actor, &email, label)
+            .await
+            .map_err(passkey_error)?;
+        Ok(Response::new(pb::BeginPasskeyRegistrationResponse {
+            attempt_id: options.id.to_string(),
+            options_json: options.json,
+        }))
+    }
+
+    async fn finish_passkey_registration(
+        &self,
+        req: Request<pb::FinishPasskeyRegistrationRequest>,
+    ) -> Result<Response<pb::FinishPasskeyRegistrationResponse>, Status> {
+        let actor = browser(&req)?;
+        let input = req.into_inner();
+        let id = Uuid::parse_str(&input.attempt_id).map_err(|_| rejected())?;
+        self.rp()?
+            .finish_registration(&self.state.pool, &actor, id, &input.credential_json)
+            .await
+            .map_err(passkey_error)?;
+        Ok(Response::new(pb::FinishPasskeyRegistrationResponse {}))
+    }
+
+    async fn rename_passkey(
+        &self,
+        req: Request<pb::RenamePasskeyRequest>,
+    ) -> Result<Response<pb::RenamePasskeyResponse>, Status> {
+        let actor = browser(&req)?;
+        let input = req.into_inner();
+        let id = Uuid::parse_str(&input.id).map_err(|_| rejected())?;
+        let label = name(&input.name)?;
+        self.recheck(&actor, input.password, false).await?;
+        if actor
+            .change(&self.state.pool, Change::Rename(id, label))
+            .await
+            .map_err(|_| unavailable())?
+            != Outcome::Saved
+        {
+            return Err(rejected());
+        }
+        Ok(Response::new(pb::RenamePasskeyResponse {}))
+    }
+
+    async fn remove_passkey(
+        &self,
+        req: Request<pb::RemovePasskeyRequest>,
+    ) -> Result<Response<pb::RemovePasskeyResponse>, Status> {
+        let actor = browser(&req)?;
+        let input = req.into_inner();
+        let id = Uuid::parse_str(&input.id).map_err(|_| rejected())?;
+        self.recheck(&actor, input.password, false).await?;
+        let signed_out = match actor
+            .change(&self.state.pool, Change::Remove(id))
+            .await
+            .map_err(|_| unavailable())?
+        {
+            Outcome::Rejected => return Err(rejected()),
+            Outcome::SignedOut => true,
+            Outcome::Saved => false,
+        };
+        let mut response = Response::new(pb::RemovePasskeyResponse { signed_out });
+        if signed_out {
+            set_cookie(&mut response, auth::SESSION_COOKIE, "", 0, true);
+            set_cookie(&mut response, auth::CSRF_COOKIE, "", 0, false);
+        }
+        Ok(response)
     }
 
     async fn logout(
@@ -211,15 +471,7 @@ impl AuthService for AuthApi {
         }
         let mut response = Response::new(pb::LogoutResponse {});
         for (name, http_only) in [(auth::SESSION_COOKIE, true), (auth::CSRF_COOKIE, false)] {
-            let cookie = auth::cookie_value(name, "", 0, http_only);
-            response.metadata_mut().append(
-                "set-cookie",
-                cookie
-                    .to_str()
-                    .expect("ASCII cookie")
-                    .parse()
-                    .expect("cookie metadata"),
-            );
+            set_cookie(&mut response, name, "", 0, http_only);
         }
         Ok(response)
     }
@@ -389,5 +641,72 @@ impl AuthService for AuthApi {
             return Err(Status::not_found("API token not found"));
         }
         Ok(Response::new(pb::RevokeApiTokenResponse {}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn disabling_passkeys_keeps_password_recovery(pool: wormation_db::PgPool) {
+        let api = AuthApi::new(crate::webhooks::tests::state(&pool), false);
+        assert!(api.rp().is_err());
+        let email = "local@example.test";
+        let password = "test password";
+        let account = wormation_auth::create_user(&pool, "default", email, "Local", password)
+            .await
+            .unwrap();
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO passkeys(user_id,rp_id,credential_id,verifier,name)
+             VALUES ($1,'example.test','fixture','{}','Old host') RETURNING id",
+        )
+        .bind(account.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let session = wormation_auth::local_login(&pool, email, password, true)
+            .await
+            .unwrap()
+            .unwrap();
+        let caller = session.identity.active().unwrap();
+        let cookie = format!("{}={}", auth::SESSION_COOKIE, session.token);
+        let mut list = Request::new(pb::ListPasskeysRequest {});
+        list.extensions_mut().insert(caller.clone());
+        list.metadata_mut()
+            .insert("cookie", cookie.parse().unwrap());
+        let result = api.list_passkeys(list).await.unwrap().into_inner();
+        assert!(!result.can_register);
+        assert_eq!(result.passkeys.len(), 1);
+        let mut remove = Request::new(pb::RemovePasskeyRequest {
+            id: id.to_string(),
+            password: password.into(),
+        });
+        remove.extensions_mut().insert(caller);
+        remove
+            .metadata_mut()
+            .insert("cookie", cookie.parse().unwrap());
+        assert!(
+            !api.remove_passkey(remove)
+                .await
+                .unwrap()
+                .into_inner()
+                .signed_out
+        );
+        assert!(
+            wormation_auth::authenticate_cookie(&pool, &session.token, &session.csrf.unwrap())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM passkeys WHERE user_id=$1")
+                .bind(account.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
     }
 }

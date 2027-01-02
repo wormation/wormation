@@ -5,6 +5,7 @@
 
 pub mod api_tokens;
 pub mod oidc;
+pub mod passkeys;
 mod rate_limit;
 mod roles;
 
@@ -241,19 +242,17 @@ pub async fn local_login(
         password_failure(pool, user.as_ref(), "invalid_credentials").await;
         return Ok(None);
     };
+    if browser {
+        return local_browser(pool, user.id, None).await;
+    }
     let memberships = wormation_db::team::memberships(pool, user.id).await?;
     let mut accessible = memberships.iter().filter(|m| m.local_login);
     let first = accessible.next();
-    let tenant = if browser {
-        first.filter(|_| accessible.next().is_none()).map(|m| m.id)
-    } else {
-        let Some(membership) = accessible.find(|m| m.id == user.tenant_id).or(first) else {
-            password_failure(pool, Some(user), "no_accessible_tenant").await;
-            return Err(AuthError::NoAccessibleTenant);
-        };
-        Some(membership.id)
+    let Some(membership) = accessible.find(|m| m.id == user.tenant_id).or(first) else {
+        password_failure(pool, Some(user), "no_accessible_tenant").await;
+        return Err(AuthError::NoAccessibleTenant);
     };
-    let session = open_session(pool, user.id, tenant, browser, true).await?;
+    let session = open_session(pool, user.id, membership.id, false, true).await?;
     if let Some(LoginSession {
         identity: AuthIdentity::Active(p),
         ..
@@ -270,6 +269,34 @@ pub async fn local_login(
         .await?;
     }
     Ok(session)
+}
+
+async fn local_browser(
+    pool: &PgPool,
+    user: Uuid,
+    key: Option<wormation_db::passkeys::VerifiedKey>,
+) -> Result<Option<LoginSession>> {
+    let token = new_token();
+    let csrf = new_token();
+    let hash = token_hash(&token);
+    let is_passkey = key.is_some();
+    let Some(row) =
+        sessions::local_browser(pool, user, &hash, &token_hash(&csrf), session_expiry(), key)
+            .await?
+    else {
+        return Ok(None);
+    };
+    if is_passkey && row.tenant_id.is_none() {
+        tracing::info!(
+            action = "auth.passkey_login",
+            "passkey sign-in awaiting tenant selection"
+        );
+    }
+    Ok(Some(LoginSession {
+        token,
+        csrf: Some(csrf),
+        identity: identity(row),
+    }))
 }
 
 pub async fn open_session(

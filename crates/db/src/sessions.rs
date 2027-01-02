@@ -39,6 +39,83 @@ pub async fn create(
     Ok(())
 }
 
+/// Both local browser methods use the same tenant selection and SSO policy.
+/// A conditional UPDATE locks the key and rejects stale verification results.
+pub async fn local_browser(
+    pool: &PgPool,
+    user: Uuid,
+    hash: &[u8],
+    csrf: &[u8],
+    expires: DateTime<Utc>,
+    key: Option<crate::passkeys::VerifiedKey>,
+) -> Result<Option<SessionUser>> {
+    let mut tx = pool.begin().await?;
+    let (key_id, action) = if let Some(key) = key {
+        let changed = sqlx::query(
+            "UPDATE passkeys SET last_used_at=now(),verifier=$4,revision=revision+1
+             WHERE id=$1 AND user_id=$2 AND revision=$3",
+        )
+        .bind(key.id)
+        .bind(user)
+        .bind(key.revision)
+        .bind(key.verifier)
+        .execute(&mut *tx)
+        .await?;
+        if changed.rows_affected() != 1 {
+            return Ok(None);
+        }
+        (Some(key.id), "auth.passkey_login")
+    } else {
+        (None, "auth.password_login")
+    };
+    let tenants = sqlx::query_scalar::<_, Uuid>(
+        "SELECT t.id FROM memberships m JOIN tenants t ON t.id=m.tenant_id
+         WHERE m.user_id=$1 AND t.local_login LIMIT 2 FOR SHARE OF t,m",
+    )
+    .bind(user)
+    .fetch_all(&mut *tx)
+    .await?;
+    let tenant = match tenants.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    };
+    // Resolve the identity in this transaction too: no fallible lookup after commit.
+    let session = sqlx::query_as::<_, SessionUser>(
+        "WITH s AS (
+           INSERT INTO sessions(token_hash,user_id,tenant_id,csrf_hash,expires_at,password_login,passkey_id)
+           SELECT $1,id,$3,$4,$5,true,$6 FROM users WHERE id=$2 AND password_hash<>''
+           RETURNING user_id,tenant_id,csrf_hash,expires_at,password_login
+         )
+         SELECT s.*,u.email,u.display_name,u.super_admin,m.role
+         FROM s JOIN users u ON u.id=s.user_id
+         LEFT JOIN memberships m ON m.tenant_id=s.tenant_id AND m.user_id=s.user_id",
+    )
+    .bind(hash)
+    .bind(user)
+    .bind(tenant)
+    .bind(csrf)
+    .bind(expires)
+    .bind(key_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if session.is_none() {
+        return Ok(None);
+    }
+    if let Some(tenant) = tenant {
+        crate::team::audit(
+            &mut *tx,
+            tenant,
+            Some(user),
+            action,
+            Some(user),
+            &serde_json::Value::Null,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(session)
+}
+
 /// Resolves a live session and slides its expiry to `extend_to` (only
 /// written when it moves by more than a minute, to limit writes).
 pub async fn touch(
@@ -109,6 +186,17 @@ pub async fn switch(pool: &PgPool, hash: &[u8], user: Uuid, tenant: Uuid) -> Res
     .bind(tenant)
     .fetch_optional(&mut *tx)
     .await?;
+    if initial.is_some() {
+        // A prompt from the previous tenant must stay invalid after switching back.
+        sqlx::query(
+            "DELETE FROM passkey_attempts WHERE user_id=$1 AND binding=$2 AND tenant_id<>$3",
+        )
+        .bind(user)
+        .bind(hash)
+        .bind(tenant)
+        .execute(&mut *tx)
+        .await?;
+    }
     if initial == Some(true) {
         crate::team::audit(
             &mut *tx,

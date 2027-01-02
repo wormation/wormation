@@ -17,6 +17,10 @@ server:
   # WORMATION_ALLOW_FIRST_ADMIN_SETUP defaults to false. Only enable with
   # private loopback access and no bootstrap credentials, until first sign-in.
   secret: ""
+  # For local passkey sign-in, replace the empty map below with:
+  # env:
+  #   WORMATION_PUBLIC_BASE_URL: https://wormation.example.com
+  #   WORMATION_PASSKEYS_ENABLED: "true"
   env: {}
   resources: {}
 worker:

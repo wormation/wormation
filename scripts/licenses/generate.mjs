@@ -59,7 +59,10 @@ function clarification(p) {
   if (p.name.startsWith('jsonschema-')) return sibling('jsonschema')
   if (p.name === 'tonic-prost') return sibling('tonic')
   if (p.name === 'selectors') return sibling('cssparser')
+  // These crates omit the standard MPL 2.0 text. cssparser ships it verbatim.
+  if (p.license === 'MPL-2.0' && /^(webauthn-rs(-core|-proto)?|webauthn-attestation-ca|crypto-glue)$/.test(p.name)) return sibling('cssparser')
   if (p.name === 'cms') return sibling('x509-cert')
+  if (p.name === 'kbkdf' && p.license === 'MIT OR Apache-2.0') return upstream('apache')
   if (/^(base64-simd|uuid-simd|vsimd)$/.test(p.name)) return upstream('simd')
   if (p.repository === 'https://github.com/boa-dev/boa') return upstream('boa')
   // Both 0.6 crates declare MIT OR Apache-2.0 without bundling the texts.

@@ -4,6 +4,14 @@ export default {
   intro: 'My profile shows your signed-in account and your role in the active tenant. Your role can differ between tenants.',
   sections: [
     {
+      title: 'Manage your passkeys',
+      steps: [
+        'In a tenant that allows local sign-in, choose Add passkey. Enter a recognizable name and your current password, then choose Create passkey. Follow your browser’s prompts. You can register up to ten keys.',
+        'Use Rename to change a label. This session marks the key you used to sign in. The same keys work for your other tenants that allow local sign-in.',
+        'If you lose a device, sign in with your password or another key. Choose Remove, enter your password and confirm. Sessions opened with that key end immediately. Delete any remaining copy in your password manager separately.',
+      ],
+    },
+    {
       title: 'Get approval notifications',
       steps: [
         'As an Operator or higher, open Notifications in the tenant that assigns you approvals. Manual runs appear only inside Wormation. Existing workflow messages can still arrive separately.',

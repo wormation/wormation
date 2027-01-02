@@ -1,7 +1,7 @@
 = Teams and sign-in
 :page-aliases: ROOT:team-access.adoc
 
-After password or single sign-on, one eligible tenant opens automatically.
+After signing in with a password, a passkey or single sign-on, one eligible tenant opens automatically.
 With several, choose a workspace on *Select tenant* at each sign-in.
 Use *All tenants* to return to the cards. With more than five memberships
 you can search by name, slug, description or tag.
@@ -84,6 +84,60 @@ The header links to available releases in *Changelog*. Security labels identify 
 listed under Security or mentioning an advisory or a recognized vulnerability term.
 Review the highlighted text to determine whether your deployment is affected.
 
+== Sign in with a passkey
+
+Passkeys are optional for existing local accounts. Open *My profile → Passkeys*
+in a tenant that allows local sign-in. Select *Add passkey*, give the key a
+recognizable name and enter your current password. Select *Create passkey* and
+follow the browser prompts. Use a synced passkey or a security key that supports
+discoverable credentials and user verification. Your PIN or biometric check
+stays on your device.
+
+Next time, choose *Sign in with a passkey* without filling in the email or
+password fields. The browser lets you choose an account. If the prompt times
+out or you cancel, try again or use your password. Use a current browser with
+WebAuthn JSON support. Passkeys work across your tenants that allow local
+sign-in. For tenants requiring SSO, sign in through the configured provider.
+
+You can have up to ten passkeys. Check the creation date, last use and
+*This session* label before renaming or removing one. Each change requires
+your password. If you lose a device, use your password or another key to
+sign in, then remove the lost key. This ends every session opened with that
+key, including the current one if applicable. Remove copies on the device or
+in the password manager separately. Keep your password safe for recovery.
+
+=== Enable passkeys on a self-hosted installation
+
+Upgrade every server and apply the database migrations before enabling
+passkeys. Set the same values on all replicas and restart them:
+
+[source,shell]
+----
+WORMATION_PUBLIC_BASE_URL=https://wormation.example.com
+WORMATION_PASSKEYS_ENABLED=true
+----
+
+Use the exact public Admin UI address, including any nonstandard port. The
+hostname is the WebAuthn relying party ID. Use HTTPS and a dedicated DNS
+hostname. IP addresses, wildcard domains and public suffixes are unsupported.
+For local development use `http://localhost:5173` and visit that exact URL.
+The quick start's numeric loopback URL does not support passkeys.
+
+Proxy the UI and API under one origin. Preserve `Origin`, cookies and
+`Sec-Fetch-Site`. Configure `WORMATION_TRUSTED_PROXIES` only for known proxy
+addresses and forward the chain in `X-Forwarded-For`. The bundled nginx proxy
+appends its caller. Each server allows ten starts and ten finishes per client
+address per five minutes. Without trusted proxy settings, all users behind
+one proxy share its limit. All replicas share five-minute
+single-use challenges in PostgreSQL. If the button is missing, check the
+browser, local sign-in policy and server startup warnings.
+
+Before changing the hostname verify that users have their passwords. Have
+them register new keys on the new host and remove the old registrations.
+Setting `WORMATION_PASSKEYS_ENABLED=false` (the default) stops registration
+and passkey sign-in. Existing sessions and keys remain; users can still remove
+keys with their password. Tenant backups do not transfer account passkeys.
+
 == Appearance
 
 Installation administrators can save up to 50 custom light and dark schemes under *Admin settings → Installation → Platform appearance*.
@@ -136,9 +190,9 @@ In *Admin settings → Authentication*, an installation administrator can copy t
 . Save a draft. The live provider and password policy stay in effect.
 . Select *Test sign-in*. Complete the provider flow in the new tab. Check the email, role and target tenant. The test does not provision users, change roles or replace your session.
 . Activate in the same session within ten minutes. Saving again requires another test. Discarding drops only the draft.
-. Sign in with the live provider. Have an existing owner promote this SSO account, then use *Verify with SSO* as that owner. Within ten minutes, confirm *Require SSO* in *Team* or *Authentication*. Existing password sessions lose access to this tenant. CLI password login, switching with a password session and password-based invitations cannot bypass this policy.
+. Sign in with the live provider. Have an existing owner promote this SSO account, then use *Verify with SSO* as that owner. Within ten minutes, confirm *Require SSO* in *Team* or *Authentication*. Existing password and passkey sessions lose access to this tenant. CLI password login, switching with a local session and password-based invitations cannot bypass this policy.
 
-Restore password access explicitly as an authenticated owner before disabling or retargeting the provider. While SSO is required a replacement for the same tenant must be tested with a linked owner. An outage never enables passwords automatically.
+Restore local access explicitly as an authenticated owner before disabling or retargeting the provider. While SSO is required a replacement for the same tenant must be tested with a linked owner. An outage never enables passwords or passkeys automatically.
 
 === Deployment configuration
 
@@ -164,7 +218,7 @@ existing password account with the same email is not linked automatically. With
 no configured group rules, new users start as viewers. With group rules, at
 least one group must match; the highest matching role is used at sign-in.
 Provision an SSO user and promote that account to owner before using it to
-disable password sign-in under *Admin settings* → *Team*.
+disable password and passkey sign-in under *Admin settings* → *Team*.
 
 == MCP authorization
 
@@ -261,6 +315,12 @@ API clients, `cli` for `wormationctl` and direct server commands, `mcp` for
 MCP tools and token exchange, `worker` for workflow execution, or `system`
 for internal work. Older records show `unknown`. The CLI identifies itself
 on API calls; the channel is descriptive and does not grant permissions.
+
+The active tenant records `auth.passkey_registered`, `auth.passkey_renamed`
+and `auth.passkey_removed` without key names or credential data. A sign-in
+that opens one tenant records `auth.passkey_login` there. If the user needs
+to choose a tenant, the selected tenant records `auth.tenant_select` on entry.
+Failed passkey verification goes only to the server log.
 
 Failed sign-ins have no authenticated actor. The `reason` in `detailsJson`
 uses a fixed code. It contains no submitted email, password, token, or provider

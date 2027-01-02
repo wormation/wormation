@@ -233,6 +233,9 @@ struct ServeArgs {
     /// External server base URL used for OAuth authorization callbacks.
     #[arg(long, env = "WORMATION_PUBLIC_BASE_URL")]
     public_base_url: Option<String>,
+    /// Enable WebAuthn on the configured public Admin UI origin.
+    #[arg(long, env = "WORMATION_PASSKEYS_ENABLED", default_value_t = false)]
+    passkeys_enabled: bool,
     #[arg(long, env = "WORMATION_WEBHOOK_MAX_BODY_BYTES", default_value_t = 10 * 1024 * 1024)]
     webhook_max_body_bytes: usize,
     /// Server-only JSON file mapping tenant IDs and webhook paths to GitHub signing keys.
@@ -265,6 +268,7 @@ pub struct AppState {
     pub oauth_redirect: Option<url::Url>,
     pub oidc: Option<Arc<oidc_login::Resolver>>,
     pub public_url: Option<url::Url>,
+    pub passkeys: Option<Arc<wormation_auth::passkeys::RelyingParty>>,
     pub webhook_max_body_bytes: usize,
     /// Proxies whose `X-Forwarded-For` header names the caller.
     pub trusted_proxies: Arc<wormation_triggers::address::AddressList>,
@@ -743,6 +747,17 @@ async fn serve_with_registry(
         .map(url::Url::parse)
         .transpose()?;
     let oidc = Some(Arc::new(oidc_login::Resolver::new(public_url.as_ref())));
+    let passkeys = if config.passkeys_enabled {
+        match wormation_auth::passkeys::RelyingParty::new(public_url.as_ref()) {
+            Ok(rp) => Some(Arc::new(rp)),
+            Err(reason) => {
+                tracing::warn!(reason, "passkey sign-in disabled");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let callbacks = callbacks::router(
         pool.clone(),
         callbacks::Apps::load(
@@ -765,6 +780,7 @@ async fn serve_with_registry(
             .map(oauth_callback::redirect_url)
             .transpose()?,
         oidc,
+        passkeys,
         public_url,
         webhook_max_body_bytes: config.webhook_max_body_bytes,
         trusted_proxies: Arc::new(config.trusted_proxies),
@@ -798,6 +814,9 @@ async fn serve_with_registry(
             let mut tick = tokio::time::interval(Duration::from_secs(3600));
             loop {
                 tick.tick().await;
+                if wormation_db::passkeys::prune(&pool).await.is_err() {
+                    tracing::warn!("pruning passkey attempts failed");
+                }
                 if let Err(err) = wormation_db::sessions::delete_expired(&pool).await {
                     tracing::warn!(%err, "pruning sessions failed");
                 }
@@ -851,11 +870,10 @@ async fn serve_with_registry(
     let kv = api::SharedKvServiceServer::new(api::KvApi(state.clone()));
     let dashboards = api::DashboardServiceServer::new(api::DashboardApi(state.clone()));
     let imports = tables.clone().max_decoding_message_size(11 * 1024 * 1024);
-    let grpc = tonic::service::Routes::new(health_service)
-        .add_service(api::AuthServiceServer::new(api::AuthApi::new(
-            state.clone(),
-            browser_setup,
-        )))
+    let auth_service = api::AuthServiceServer::new(api::AuthApi::new(state.clone(), browser_setup));
+    let passkey_service = auth_service.clone().max_decoding_message_size(128 * 1024);
+    let mut grpc = tonic::service::Routes::new(health_service)
+        .add_service(auth_service)
         .add_service(api::FlowServiceServer::new(api::FlowApi::new(
             state.clone(),
         )))
@@ -914,7 +932,11 @@ async fn serve_with_registry(
             "/wormation.v1.TableService/PreviewTableImport",
             imports.clone(),
         )
-        .route_service("/wormation.v1.TableService/ImportTableRows", imports)
+        .route_service("/wormation.v1.TableService/ImportTableRows", imports);
+    for path in auth::PASSKEY_METHODS {
+        grpc = grpc.route_service(path, passkey_service.clone());
+    }
+    let grpc = grpc
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

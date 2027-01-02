@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Passkeys:** Local users can register passkeys in **My profile** and sign in
+  without typing an email or password. Removing a key ends its sessions.
+  Operators can opt in with `WORMATION_PASSKEYS_ENABLED` and the public UI URL.
 - **Screen Text:** Pick an input field, redact or block matching text, or set a
   character limit in Node details. Start from a ticket-number example, use
   plain text or regular expressions and edit existing rules in Advanced → JSON.

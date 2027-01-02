@@ -26,7 +26,7 @@ export default {
     {
       title: 'Require SSO',
       paragraphs: [
-        'Sign in through the live provider with a separate identity. Have an existing owner promote the resulting account, then verify as that owner in Team. Require SSO blocks password sessions for that tenant. Restore password access before disabling or retargeting the provider.',
+        'Sign in through the live provider with a separate identity. Have an existing owner promote the resulting account, then verify as that owner in Team. Require SSO blocks password and passkey sessions for that tenant. Restore local access before disabling or retargeting the provider.',
       ],
     },
   ],

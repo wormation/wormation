@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
-import { CircleAlert, LogIn, UserPlus } from '@lucide/vue'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { CircleAlert, KeyRound, LogIn, UserPlus } from '@lucide/vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { authClient, errorMessage } from '@/api/client'
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import GuideLink from '@/help/GuideLink.vue'
+import { supportsPasskeys } from '@/lib/passkeys'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -27,6 +28,8 @@ const notice = ref('')
 const retry = ref(false)
 const error = ref(route.query.sso === 'failed' ? 'Single sign-on failed or expired. Try again.' : '')
 const passwords = ref(false)
+const passkeys = ref(false)
+const controller = new AbortController()
 const busy = ref(false)
 const provider = ref<string>()
 const redirect = computed(() => safeDestination(route.query.redirect))
@@ -74,11 +77,16 @@ onMounted(async () => {
     return data
   }).catch(() => null)
   passwords.value = !(result && typeof result === 'object' && 'password_login_available' in result && result.password_login_available === false)
+  passkeys.value = !!(result && typeof result === 'object' && 'passkey_login_available' in result
+    && result.passkey_login_available === true && supportsPasskeys())
   if (result && typeof result === 'object' && 'label' in result && typeof result.label === 'string') {
     provider.value = result.label
   }
 })
-onUnmounted(() => window.removeEventListener('focus', refreshSetup))
+onUnmounted(() => {
+  window.removeEventListener('focus', refreshSetup)
+  controller.abort()
+})
 
 async function createAdministrator() {
   ++checkId
@@ -96,7 +104,7 @@ async function createAdministrator() {
   }
 }
 
-async function submit() {
+async function submit(method: 'password' | 'passkey' = 'password') {
   if (busy.value || mode.value === 'checking') return
   error.value = ''
   notice.value = ''
@@ -106,14 +114,21 @@ async function submit() {
       if (password.value === confirmation.value) await createAdministrator()
       return
     }
-    await auth.login(email.value, password.value)
+    if (method === 'passkey') await auth.loginWithPasskey(controller.signal)
+    else await auth.login(email.value, password.value)
     if (auth.needsTenantSelection) await router.replace({ name: 'select-tenant', query: { redirect: redirect.value } })
     else if (redirect.value.startsWith('/oauth/authorize?')) window.location.assign(redirect.value)
     else await router.replace(redirect.value)
   } catch (err) {
-    error.value = errorMessage(err)
+    error.value = method === 'passkey' && !(err instanceof ConnectError)
+      ? 'Passkey sign-in did not finish. Try again or use another sign-in method.'
+      : errorMessage(err)
   } finally {
     busy.value = false
+    if (method === 'passkey' && error.value) {
+      await nextTick()
+      document.getElementById('passkey-login')?.focus()
+    }
   }
 }
 </script>
@@ -130,7 +145,7 @@ async function submit() {
     <form
       v-else
       class="flex w-[min(360px,90vw)] flex-col gap-3 rounded-xl border bg-card p-8 shadow-sm"
-      @submit.prevent="submit"
+      @submit.prevent="submit()"
     >
       <div class="mb-2 flex items-center justify-between gap-2">
         <h1 class="text-xl font-semibold">
@@ -221,6 +236,16 @@ async function submit() {
           </template>
         </Button>
       </template>
+      <Button
+        v-if="passkeys && !setup"
+        id="passkey-login"
+        type="button"
+        variant="outline"
+        :disabled="busy"
+        @click="submit('passkey')"
+      >
+        <KeyRound /> Sign in with a passkey
+      </Button>
       <Button
         v-if="provider && !setup"
         as="a"

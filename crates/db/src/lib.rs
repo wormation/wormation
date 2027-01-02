@@ -38,6 +38,7 @@ pub mod oauth_apps;
 pub mod oidc;
 pub mod oidc_settings;
 pub mod packages;
+pub mod passkeys;
 pub mod plugin_choices;
 pub mod plugin_links;
 pub mod plugin_network;

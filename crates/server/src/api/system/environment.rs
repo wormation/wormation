@@ -80,6 +80,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_OIDC_SCOPES", Plain),
             ("WORMATION_OIDC_TENANT", Plain),
             ("WORMATION_OIDC_TOKEN_ENDPOINT", Endpoint),
+            ("WORMATION_PASSKEYS_ENABLED", Plain),
             ("WORMATION_PLUGIN_DEV_BROWSE_ROOTS", Plain),
             ("WORMATION_PLUGIN_DEV_LINKS", Plain),
             ("WORMATION_PLUGIN_DEV_POLL_MS", Plain),

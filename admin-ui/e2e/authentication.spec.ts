@@ -176,7 +176,7 @@ test('test a signed identity without provisioning, activate and require fresh ow
   await expect(page.getByText('Sign in with Single sign-on')).toBeVisible()
   await expect(page.getByLabel('Password', { exact: true })).toHaveCount(0)
   await restore.click()
-  await user.getByRole('alertdialog').getByRole('button', { name: 'Allow passwords' }).click()
+  await user.getByRole('alertdialog').getByRole('button', { name: 'Allow local sign-in' }).click()
   await expect(user.getByRole('button', { name: 'Require SSO' })).toBeVisible()
   const second = { headers: { Authorization: `Bearer ${(await auth.login(admin)).token}` } }
   const { tenantId } = await team.createTenant({ name: 'SSO secondary', slug: 'sso-secondary' }, second)

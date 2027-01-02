@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import { authClient } from '@/api/client'
 import AppearanceDialog from '@/components/AppearanceDialog.vue'
 import NotificationPreferences from '@/components/NotificationPreferences.vue'
+import ProfilePasskeys from '@/components/ProfilePasskeys.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { copyMcpUrl } from '@/lib/copyMcpUrl'
@@ -87,6 +88,10 @@ function restoreFocus(event: Event) {
           </p>
         </section>
       </div>
+      <ProfilePasskeys
+        v-if="!auth.switchingTenant && !auth.tenantContextStale"
+        :key="`keys:${auth.user.id}:${auth.user.tenantId}`"
+      />
       <NotificationPreferences
         v-if="auth.operator && !auth.switchingTenant && !auth.tenantContextStale"
         :key="`${auth.user.id}:${auth.user.tenantId}`"

@@ -16,7 +16,7 @@ export default {
         'Review the members and their roles. Use the available controls to change someone’s access or remove membership. Changing the tenant’s sign-in policy requires the owner role.',
       ],
     },
-    { title: 'Require SSO', paragraphs: ['Sign in with the active provider and have an owner promote that SSO account. Verify with SSO again as owner. Within ten minutes confirm Require SSO for the named tenant. This blocks password sessions, including existing ones. Use Allow password sign-in to restore access before disabling or changing providers.'] },
+    { title: 'Require SSO', paragraphs: ['Sign in with the active provider and have an owner promote that SSO account. Verify with SSO again as owner. Within ten minutes confirm Require SSO for the named tenant. This blocks password and passkey sessions, including existing ones. Use Allow password sign-in and passkeys to restore access before disabling or changing providers.'] },
     { title: 'Manage members from a terminal', paragraphs: ['Use the wormationctl user commands with an explicit tenant UUID and your local sign-in email.'], links: [cliReference] },
     {
       title: 'Review the audit log',

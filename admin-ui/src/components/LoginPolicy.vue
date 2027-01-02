@@ -26,11 +26,11 @@ async function change() {
   const { localLogin, tenantName } = policy.value
   if (
     !(await confirm({
-      title: localLogin ? 'Require SSO?' : 'Restore password sign-in?',
+      title: localLogin ? 'Require SSO?' : 'Restore local sign-in?',
       message: localLogin
-        ? `Password sessions will lose access to ${tenantName}. Only SSO sign-in will work.`
-        : `Allow local accounts to sign in to ${tenantName} with their password.`,
-      confirmLabel: localLogin ? 'Require SSO' : 'Allow passwords',
+        ? `Password and passkey sessions will lose access to ${tenantName}. Only SSO sign-in will work.`
+        : `Allow local accounts to sign in to ${tenantName} with their password or a registered passkey.`,
+      confirmLabel: localLogin ? 'Require SSO' : 'Allow local sign-in',
       destructive: localLogin,
     }))
   )
@@ -61,7 +61,7 @@ async function change() {
       {{ error }}
     </p>
     <template v-if="policy">
-      <p>{{ policy.localLogin ? 'Password sign-in allowed' : 'SSO required' }}</p>
+      <p>{{ policy.localLogin ? 'Local sign-in allowed (passwords and enabled passkeys)' : 'SSO required' }}</p>
       <p v-if="auth.user?.role !== 'owner'">
         Ask a tenant owner to change this policy in Team.
       </p>
@@ -87,7 +87,7 @@ async function change() {
           :disabled="busy || (policy.localLogin && !policy.verified)"
           @click="change"
         >
-          {{ policy.localLogin ? 'Require SSO (disable password sign-in)' : 'Allow password sign-in' }}
+          {{ policy.localLogin ? 'Require SSO (disable passwords and passkeys)' : 'Allow password sign-in and passkeys' }}
         </Button>
       </template>
     </template>

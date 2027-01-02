@@ -34,7 +34,11 @@ pub async fn info(State(state): State<AppState>) -> Json<Value> {
             .fetch_one(&state.pool)
             .await
             .unwrap_or(false);
-    Json(json!({"label":label,"password_login_available":passwords}))
+    let mut discovery = json!({"label":label,"password_login_available":passwords});
+    if passwords && state.passkeys.is_some() {
+        discovery["passkey_login_available"] = json!(true);
+    }
+    Json(discovery)
 }
 #[derive(Deserialize)]
 pub struct Start {

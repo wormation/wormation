@@ -9,7 +9,7 @@ import { TenantMembershipSchema } from '@/gen/wormation/v1/team_pb'
 import { useAuthStore } from '@/stores/auth'
 import ProfileView from './ProfileView.vue'
 
-vi.mock('@/api/client', () => ({ authClient: { listMcpConnections: vi.fn() } }))
+vi.mock('@/api/client', () => ({ authClient: { listMcpConnections: vi.fn(), listPasskeys: async () => ({ passkeys: [], canRegister: false }) } }))
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 enableAutoUnmount(afterEach)
 afterEach(() => {

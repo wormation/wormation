@@ -382,6 +382,10 @@ jobs:
       - name: Run browser smoke tests
         run: E2E_CODE_COMPONENT="$E2E_PREBUILT/code.wasm" just test-e2e --shard=${{ matrix.shard }}/4
 
+      - name: Verify passkeys with a virtual authenticator and two servers
+        if: matrix.shard == 2
+        run: E2E_VERSIONED=1 E2E_PASSKEYS=1 just test-e2e passkeys.spec.ts
+
       - name: Verify approval notifications with isolated delivery fixtures
         if: matrix.shard == 3
         run: E2E_VERSIONED=1 E2E_NOTIFICATIONS=1 just test-e2e approval-notices.spec.ts

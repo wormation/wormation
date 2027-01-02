@@ -31,6 +31,11 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.AuthService/GetCurrentUser" => true,
         "/wormation.v1.SearchService/SearchTenant" => principal.search_kinds().next().is_some(),
         "/wormation.v1.AuthService/Logout"
+        | "/wormation.v1.AuthService/ListPasskeys"
+        | "/wormation.v1.AuthService/BeginPasskeyRegistration"
+        | "/wormation.v1.AuthService/FinishPasskeyRegistration"
+        | "/wormation.v1.AuthService/RenamePasskey"
+        | "/wormation.v1.AuthService/RemovePasskey"
         | "/wormation.v1.AuthService/ListApiTokens"
         | "/wormation.v1.AuthService/ListMcpConnections"
         | "/wormation.v1.AuthService/RestrictMcpConnection"
@@ -515,7 +520,92 @@ fn local_setup_request(headers: &HeaderMap) -> bool {
             .is_none_or(|site| site == "same-origin")
 }
 
-pub async fn require_auth(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+pub const PASSKEY_METHODS: [&str; 7] = [
+    "/wormation.v1.AuthService/BeginPasskeyLogin",
+    "/wormation.v1.AuthService/FinishPasskeyLogin",
+    "/wormation.v1.AuthService/BeginPasskeyRegistration",
+    "/wormation.v1.AuthService/FinishPasskeyRegistration",
+    "/wormation.v1.AuthService/ListPasskeys",
+    "/wormation.v1.AuthService/RenamePasskey",
+    "/wormation.v1.AuthService/RemovePasskey",
+];
+
+pub async fn require_auth(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    if !PASSKEY_METHODS.contains(&path) {
+        return authorize(state, req, next).await;
+    }
+    let mut response = match check_passkey_request(&state, &req) {
+        Err(status) => status.into_http(),
+        Ok(true) => AccessChannel::AdminUi.scope(next.run(req)).await,
+        Ok(false) => authorize(state, req, next).await,
+    };
+    response
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    response
+}
+
+// Only the two explicitly named login RPCs can bypass session authentication.
+fn check_passkey_request(state: &AppState, req: &Request) -> Result<bool, Status> {
+    let path = req.uri().path();
+    let headers = req.headers();
+    let denied = || Status::permission_denied("a same-origin browser request is required");
+    if headers.contains_key(AUTHORIZATION)
+        || headers
+            .get("sec-fetch-site")
+            .is_some_and(|s| s != "same-origin")
+    {
+        return Err(denied());
+    }
+    let login = matches!(
+        path,
+        "/wormation.v1.AuthService/BeginPasskeyLogin"
+            | "/wormation.v1.AuthService/FinishPasskeyLogin"
+    );
+    if login || path.ends_with("PasskeyRegistration") {
+        let rp = state
+            .passkeys
+            .as_ref()
+            .ok_or_else(|| Status::failed_precondition("passkeys unavailable"))?;
+        if headers.get("origin").and_then(|o| o.to_str().ok()) != Some(rp.origin()) {
+            return Err(denied());
+        }
+    } else if !headers
+        .get("sec-fetch-site")
+        .is_some_and(|s| s == "same-origin")
+        && !state.public_url.as_ref().is_some_and(|url| {
+            headers
+                .get("origin")
+                .is_some_and(|o| o == url.origin().ascii_serialization().as_str())
+        })
+    {
+        return Err(denied());
+    }
+    if login {
+        let peer = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .ok_or_else(denied)?;
+        let ip = wormation_triggers::address::client(
+            peer.0.ip(),
+            headers
+                .get_all("x-forwarded-for")
+                .iter()
+                .map(HeaderValue::as_bytes),
+            &state.trusted_proxies,
+        )
+        .ok_or_else(denied)?;
+        if !state.login_limiter.check(&format!("passkey:{path}:{ip}")) {
+            return Err(Status::resource_exhausted(
+                "Too many attempts. Try again later.",
+            ));
+        }
+    }
+    Ok(login)
+}
+
+async fn authorize(state: AppState, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
     if matches!(
         path,
@@ -658,6 +748,53 @@ pub fn tenant<T>(request: &tonic::Request<T>) -> Result<Uuid, Status> {
 mod tests {
     use super::*;
     use wormation_auth::{ApiToken, Role};
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn passkey_origin_browser_and_address_checks(pool: wormation_db::PgPool) {
+        let mut state = crate::webhooks::tests::state(&pool);
+        let request = |method: &str| {
+            axum::http::Request::builder()
+                .uri(format!("/wormation.v1.AuthService/{method}"))
+                .header("origin", "https://login.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                    [127, 0, 0, 1],
+                    8080,
+                ))))
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        let mut login = request("BeginPasskeyLogin");
+        assert!(check_passkey_request(&state, &login).is_err());
+        assert!(!check_passkey_request(&state, &request("RemovePasskey")).unwrap());
+        state.public_url = Some(url::Url::parse("https://login.example.test").unwrap());
+        state.passkeys = Some(std::sync::Arc::new(
+            wormation_auth::passkeys::RelyingParty::new(state.public_url.as_ref()).unwrap(),
+        ));
+        let mut registration = request("BeginPasskeyRegistration");
+        assert!(!check_passkey_request(&state, &registration).unwrap());
+        registration
+            .headers_mut()
+            .insert(AUTHORIZATION, HeaderValue::from_static("Bearer example"));
+        assert!(check_passkey_request(&state, &registration).is_err());
+        let mut finish = request("FinishPasskeyLogin");
+        finish.headers_mut().insert(
+            "origin",
+            HeaderValue::from_static("https://login.example.test:8443"),
+        );
+        assert!(check_passkey_request(&state, &finish).is_err());
+        assert!(check_passkey_request(&state, &login).unwrap());
+        // The fixture permits one attempt per key. A spoofed address cannot reset it.
+        login
+            .headers_mut()
+            .insert("x-forwarded-for", HeaderValue::from_static("192.0.2.1"));
+        assert_eq!(
+            check_passkey_request(&state, &login).unwrap_err().code(),
+            tonic::Code::ResourceExhausted
+        );
+        assert!(check_passkey_request(&state, &request("FinishPasskeyLogin")).unwrap());
+    }
 
     #[test]
     fn agent_workspace_roles_and_delegated_scopes() {

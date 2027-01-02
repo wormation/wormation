@@ -4,7 +4,8 @@ import { computed, onScopeDispose, ref } from 'vue'
 import { authClient, teamClient } from '@/api/client'
 import { clearSession, csrfToken } from '@/api/session'
 import { forgetPushDevice, pushDevice, reconcilePushAccount } from '@/lib/approvalPush'
-import type { User } from '@/gen/wormation/v1/auth_pb'
+import { passkeyLogin } from '@/lib/passkeys'
+import type { LoginResponse, User } from '@/gen/wormation/v1/auth_pb'
 import type { TenantMembership } from '@/gen/wormation/v1/team_pb'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -57,11 +58,19 @@ export const useAuthStore = defineStore('auth', () => {
     window.location.replace('/flows')
   }
 
-  async function login(email: string, password: string) {
-    clearSession()
-    const res = await authClient.login({ email, password, browserSession: true })
+  async function finishLogin(res: LoginResponse) {
     if (res.user) await reconcilePushAccount(res.user.id)
     user.value = res.user
+  }
+
+  async function login(email: string, password: string) {
+    clearSession()
+    await finishLogin(await authClient.login({ email, password, browserSession: true }))
+  }
+
+  async function loginWithPasskey(signal: AbortSignal) {
+    clearSession()
+    await finishLogin(await passkeyLogin(signal))
   }
 
   /**
@@ -122,7 +131,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user, tenants, loadingTenants, activeTenant, loggedIn, needsTenantSelection, installationAdmin, administrator, editor, operator,
-    switchingTenant, switchTenant, login, restore, logout, clear,
+    switchingTenant, switchTenant, login, loginWithPasskey, restore, logout, clear,
     tenantContextStale, tenantNavigationApproved, unverifiedPath, registerTenantLeave, hasTenantEdits, reloadTenant,
   }
 })

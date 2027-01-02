@@ -785,6 +785,19 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     .execute(&pool)
     .await
     .unwrap();
+    // Neither account keys nor tenant-bound enrollment attempts travel with backups.
+    sqlx::query(
+        "WITH p AS (
+           INSERT INTO passkeys(user_id,rp_id,credential_id,verifier,name)
+           VALUES ($1,'example.test','fixture','{}','backup check') RETURNING user_id)
+         INSERT INTO passkey_attempts(origin,binding,user_id,tenant_id,name,state)
+         SELECT 'https://example.test','fixture',user_id,$2,'test','{}' FROM p",
+    )
+    .bind(owner)
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
     // Notification consent and delivery leases are local to the installation.
     sqlx::query(
         "WITH d AS (
@@ -816,7 +829,7 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
         .await
         .unwrap();
-    snapshot::backup(
+    let manifest = snapshot::backup(
         pool.clone(),
         TENANT,
         op,
@@ -825,6 +838,8 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     )
     .await
     .unwrap();
+    assert!(!manifest.entries.contains_key("passkeys"));
+    assert!(!manifest.entries.contains_key("passkey_attempts"));
     let path = dir.path().join(format!("{op}.wormation-backup"));
     let (_, digest, _) =
         wormation_recovery::restore::inspect(&path, &[3; 32], path.metadata().unwrap().len())
@@ -846,6 +861,15 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     tx.commit().await.unwrap();
     assert_ne!(TENANT, restored);
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM passkeys WHERE user_id=$1),
+                (SELECT count(*) FROM passkey_attempts WHERE user_id=$1)",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (1, 1));
     let (kept, live): (serde_json::Value, i64) = sqlx::query_as(
         "SELECT (SELECT body->'route_review' FROM recovery_dependencies
             WHERE subject=$1 AND category='plugin_credential_links'),

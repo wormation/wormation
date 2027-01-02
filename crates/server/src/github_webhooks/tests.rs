@@ -32,6 +32,7 @@ async fn replica(pool: &PgPool) -> (String, JoinHandle<()>) {
             credential_key: None,
             oauth_redirect: None,
             oidc: None,
+            passkeys: None,
             public_url: None,
             webhook_max_body_bytes: 4096,
             trusted_proxies: Default::default(),

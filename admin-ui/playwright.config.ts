@@ -5,8 +5,9 @@ import { defineConfig, devices } from '@playwright/test'
 // The agent checks are long and need no fixture. Own ports let other specs run meanwhile.
 const agents = Boolean(process.env.E2E_MCP_AGENTS)
 const notifications = process.env.E2E_NOTIFICATIONS === '1'
+const passkeys = process.env.E2E_PASSKEYS === '1'
 const api = `http://127.0.0.1:${agents ? 18390 : 18380}`
-const app = `http://127.0.0.1:${agents ? 18391 : 18381}`
+const app = `http://${passkeys ? 'localhost' : '127.0.0.1'}:${agents ? 18391 : 18381}`
 const fixture = `http://127.0.0.1:${process.env.E2E_PLUGIN_LINK ? 18392 : 18382}`
 const keys = generateKeyPairSync('x25519')
 const credentialPrivateKey = keys.privateKey
@@ -54,7 +55,8 @@ export default defineConfig({
         `WORMATION_UPDATE_CHECK_URL=${fixture}/CHANGELOG.md`,
         `WORMATION_UPDATE_RELEASES_URL=${fixture}/releases`,
         `WORMATION_TEST_CURATED_URL=${fixture}/curated/`,
-        `WORMATION_PUBLIC_BASE_URL=${process.env.E2E_MCP_OAUTH || notifications ? app : api}`,
+        `WORMATION_PUBLIC_BASE_URL=${process.env.E2E_MCP_OAUTH || notifications || passkeys ? app : api}`,
+        ...(passkeys ? ['WORMATION_PASSKEYS_ENABLED=true'] : []),
         ...(notifications ? [
           'WORMATION_NOTIFICATION_SMTP_HOST=127.0.0.1',
           'WORMATION_NOTIFICATION_SMTP_PORT=18596',
@@ -88,7 +90,7 @@ export default defineConfig({
       url: `${api}/readyz`,
       stdout: 'pipe',
     },
-    ...(process.env.E2E_OIDC_REPLICA || process.env.E2E_MARKETPLACE_REPLICA
+    ...(process.env.E2E_OIDC_REPLICA || process.env.E2E_MARKETPLACE_REPLICA || passkeys
       ? [
           {
             cwd: process.env.E2E_RUNTIME,
@@ -97,7 +99,8 @@ export default defineConfig({
               'WORMATION_LISTEN=127.0.0.1:18383',
               `WORMATION_UPDATE_CHECK_URL=${fixture}/CHANGELOG.md`,
               `WORMATION_UPDATE_RELEASES_URL=${fixture}/releases`,
-              `WORMATION_PUBLIC_BASE_URL=${api}`,
+              `WORMATION_PUBLIC_BASE_URL=${passkeys ? app : api}`,
+              ...(passkeys ? ['WORMATION_PASSKEYS_ENABLED=true'] : []),
               ...(process.env.E2E_OIDC_DEPLOYMENT
                 ? [
                     'WORMATION_OIDC_ISSUER=http://127.0.0.1:18382/oidc',

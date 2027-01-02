@@ -10,7 +10,317 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wormation/v1/auth.proto.
  */
 export const file_wormation_v1_auth: GenFile = /*@__PURE__*/
-  fileDesc("Chd3b3JtYXRpb24vdjEvYXV0aC5wcm90bxIMd29ybWF0aW9uLnYxIhcKFUdldFNldHVwU3RhdHVzUmVxdWVzdCIrChZHZXRTZXR1cFN0YXR1c1Jlc3BvbnNlEhEKCWF2YWlsYWJsZRgBIAEoCCI6ChdDcmVhdGVGaXJzdEFkbWluUmVxdWVzdBINCgVlbWFpbBgBIAEoCRIQCghwYXNzd29yZBgCIAEoCSIaChhDcmVhdGVGaXJzdEFkbWluUmVzcG9uc2UiGwoZTGlzdE1jcENvbm5lY3Rpb25zUmVxdWVzdCKtAQoaTGlzdE1jcENvbm5lY3Rpb25zUmVzcG9uc2USCwoDdXJsGAEgASgJEjAKC2Nvbm5lY3Rpb25zGAIgAygLMhsud29ybWF0aW9uLnYxLk1jcENvbm5lY3Rpb24SJAoFdG9vbHMYAyADKAsyFS53b3JtYXRpb24udjEuTWNwVG9vbBIqCghwcm9maWxlcxgEIAMoCzIYLndvcm1hdGlvbi52MS5NY3BQcm9maWxlIj8KCk1jcFByb2ZpbGUSDAoEbmFtZRgBIAEoCRITCgtkZXNjcmlwdGlvbhgCIAEoCRIOCgZzY29wZXMYAyADKAkiagoHTWNwVG9vbBIMCgRuYW1lGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEhcKD3JlcXVpcmVkX3Njb3BlcxgDIAMoCRIRCglwZXJtaXR0ZWQYBCABKAgSEAoIY2F0ZWdvcnkYBSABKAkiggEKDU1jcENvbm5lY3Rpb24SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZzY29wZXMYAyADKAkSDQoFdG9vbHMYBCADKAkSDgoGbGVnYWN5GAUgASgIEhIKCmV4cGlyZXNfYXQYBiABKAkSFAoMbGFzdF91c2VkX2F0GAcgASgJIjkKHFJlc3RyaWN0TWNwQ29ubmVjdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDQoFdG9vbHMYAiADKAkiHwodUmVzdHJpY3RNY3BDb25uZWN0aW9uUmVzcG9uc2UigwEKCEFwaVRva2VuEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHc2VydmljZRgDIAEoCBIOCgZzY29wZXMYBCADKAkSEgoKZXhwaXJlc19hdBgFIAEoCRIUCgxsYXN0X3VzZWRfYXQYBiABKAkSEgoKY3JlYXRlZF9hdBgHIAEoCSIWChRMaXN0QXBpVG9rZW5zUmVxdWVzdCJ7ChVMaXN0QXBpVG9rZW5zUmVzcG9uc2USJgoGdG9rZW5zGAEgAygLMhYud29ybWF0aW9uLnYxLkFwaVRva2VuEhgKEGF2YWlsYWJsZV9zY29wZXMYAiADKAkSIAoYY2FuX2lzc3VlX3NlcnZpY2VfdG9rZW5zGAMgASgIIlkKFElzc3VlQXBpVG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHc2VydmljZRgCIAEoCBIOCgZzY29wZXMYAyADKAkSEgoKZXhwaXJlc19hdBgEIAEoCSJQChVJc3N1ZUFwaVRva2VuUmVzcG9uc2USKAoIbWV0YWRhdGEYASABKAsyFi53b3JtYXRpb24udjEuQXBpVG9rZW4SDQoFdG9rZW4YAiABKAkiIwoVUmV2b2tlQXBpVG9rZW5SZXF1ZXN0EgoKAmlkGAEgASgJIhgKFlJldm9rZUFwaVRva2VuUmVzcG9uc2UikAEKBFVzZXISCgoCaWQYASABKAkSDQoFZW1haWwYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJEhEKCXRlbmFudF9pZBgEIAEoCRIMCgRyb2xlGAUgASgJEhMKC3N1cGVyX2FkbWluGAYgASgIEiEKGXRlbmFudF9zZWxlY3Rpb25fcmVxdWlyZWQYByABKAgiSAoMTG9naW5SZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJEhcKD2Jyb3dzZXJfc2Vzc2lvbhgDIAEoCCJjCg1Mb2dpblJlc3BvbnNlEg0KBXRva2VuGAEgASgJEiAKBHVzZXIYAiABKAsyEi53b3JtYXRpb24udjEuVXNlchIhChl0ZW5hbnRfc2VsZWN0aW9uX3JlcXVpcmVkGAMgASgIIiIKDUxvZ291dFJlcXVlc3QSEQoJZGV2aWNlX2lkGAEgASgJIhAKDkxvZ291dFJlc3BvbnNlIhcKFUdldEN1cnJlbnRVc2VyUmVxdWVzdCI6ChZHZXRDdXJyZW50VXNlclJlc3BvbnNlEiAKBHVzZXIYASABKAsyEi53b3JtYXRpb24udjEuVXNlcjKdBwoLQXV0aFNlcnZpY2USWwoOR2V0U2V0dXBTdGF0dXMSIy53b3JtYXRpb24udjEuR2V0U2V0dXBTdGF0dXNSZXF1ZXN0GiQud29ybWF0aW9uLnYxLkdldFNldHVwU3RhdHVzUmVzcG9uc2USYQoQQ3JlYXRlRmlyc3RBZG1pbhIlLndvcm1hdGlvbi52MS5DcmVhdGVGaXJzdEFkbWluUmVxdWVzdBomLndvcm1hdGlvbi52MS5DcmVhdGVGaXJzdEFkbWluUmVzcG9uc2USQAoFTG9naW4SGi53b3JtYXRpb24udjEuTG9naW5SZXF1ZXN0Ghsud29ybWF0aW9uLnYxLkxvZ2luUmVzcG9uc2USQwoGTG9nb3V0Ehsud29ybWF0aW9uLnYxLkxvZ291dFJlcXVlc3QaHC53b3JtYXRpb24udjEuTG9nb3V0UmVzcG9uc2USWwoOR2V0Q3VycmVudFVzZXISIy53b3JtYXRpb24udjEuR2V0Q3VycmVudFVzZXJSZXF1ZXN0GiQud29ybWF0aW9uLnYxLkdldEN1cnJlbnRVc2VyUmVzcG9uc2USWAoNTGlzdEFwaVRva2VucxIiLndvcm1hdGlvbi52MS5MaXN0QXBpVG9rZW5zUmVxdWVzdBojLndvcm1hdGlvbi52MS5MaXN0QXBpVG9rZW5zUmVzcG9uc2USZwoSTGlzdE1jcENvbm5lY3Rpb25zEicud29ybWF0aW9uLnYxLkxpc3RNY3BDb25uZWN0aW9uc1JlcXVlc3QaKC53b3JtYXRpb24udjEuTGlzdE1jcENvbm5lY3Rpb25zUmVzcG9uc2UScAoVUmVzdHJpY3RNY3BDb25uZWN0aW9uEioud29ybWF0aW9uLnYxLlJlc3RyaWN0TWNwQ29ubmVjdGlvblJlcXVlc3QaKy53b3JtYXRpb24udjEuUmVzdHJpY3RNY3BDb25uZWN0aW9uUmVzcG9uc2USWAoNSXNzdWVBcGlUb2tlbhIiLndvcm1hdGlvbi52MS5Jc3N1ZUFwaVRva2VuUmVxdWVzdBojLndvcm1hdGlvbi52MS5Jc3N1ZUFwaVRva2VuUmVzcG9uc2USWwoOUmV2b2tlQXBpVG9rZW4SIy53b3JtYXRpb24udjEuUmV2b2tlQXBpVG9rZW5SZXF1ZXN0GiQud29ybWF0aW9uLnYxLlJldm9rZUFwaVRva2VuUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("Chd3b3JtYXRpb24vdjEvYXV0aC5wcm90bxIMd29ybWF0aW9uLnYxIhoKGEJlZ2luUGFzc2tleUxvZ2luUmVxdWVzdCJFChlCZWdpblBhc3NrZXlMb2dpblJlc3BvbnNlEhIKCmF0dGVtcHRfaWQYASABKAkSFAoMb3B0aW9uc19qc29uGAIgASgJIkgKGUZpbmlzaFBhc3NrZXlMb2dpblJlcXVlc3QSEgoKYXR0ZW1wdF9pZBgBIAEoCRIXCg9jcmVkZW50aWFsX2pzb24YAiABKAkiSAoaRmluaXNoUGFzc2tleUxvZ2luUmVzcG9uc2USKgoFbG9naW4YASABKAsyGy53b3JtYXRpb24udjEuTG9naW5SZXNwb25zZSJeCgdQYXNza2V5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKY3JlYXRlZF9hdBgDIAEoCRIUCgxsYXN0X3VzZWRfYXQYBCABKAkSDwoHY3VycmVudBgFIAEoCCIVChNMaXN0UGFzc2tleXNSZXF1ZXN0IlUKFExpc3RQYXNza2V5c1Jlc3BvbnNlEicKCHBhc3NrZXlzGAEgAygLMhUud29ybWF0aW9uLnYxLlBhc3NrZXkSFAoMY2FuX3JlZ2lzdGVyGAIgASgIIkEKH0JlZ2luUGFzc2tleVJlZ2lzdHJhdGlvblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCSJMCiBCZWdpblBhc3NrZXlSZWdpc3RyYXRpb25SZXNwb25zZRISCgphdHRlbXB0X2lkGAEgASgJEhQKDG9wdGlvbnNfanNvbhgCIAEoCSJPCiBGaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVxdWVzdBISCgphdHRlbXB0X2lkGAEgASgJEhcKD2NyZWRlbnRpYWxfanNvbhgCIAEoCSIjCiFGaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2UiQgoUUmVuYW1lUGFzc2tleVJlcXVlc3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIQCghwYXNzd29yZBgDIAEoCSIXChVSZW5hbWVQYXNza2V5UmVzcG9uc2UiNAoUUmVtb3ZlUGFzc2tleVJlcXVlc3QSCgoCaWQYASABKAkSEAoIcGFzc3dvcmQYAiABKAkiKwoVUmVtb3ZlUGFzc2tleVJlc3BvbnNlEhIKCnNpZ25lZF9vdXQYASABKAgiFwoVR2V0U2V0dXBTdGF0dXNSZXF1ZXN0IisKFkdldFNldHVwU3RhdHVzUmVzcG9uc2USEQoJYXZhaWxhYmxlGAEgASgIIjoKF0NyZWF0ZUZpcnN0QWRtaW5SZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIhoKGENyZWF0ZUZpcnN0QWRtaW5SZXNwb25zZSIbChlMaXN0TWNwQ29ubmVjdGlvbnNSZXF1ZXN0Iq0BChpMaXN0TWNwQ29ubmVjdGlvbnNSZXNwb25zZRILCgN1cmwYASABKAkSMAoLY29ubmVjdGlvbnMYAiADKAsyGy53b3JtYXRpb24udjEuTWNwQ29ubmVjdGlvbhIkCgV0b29scxgDIAMoCzIVLndvcm1hdGlvbi52MS5NY3BUb29sEioKCHByb2ZpbGVzGAQgAygLMhgud29ybWF0aW9uLnYxLk1jcFByb2ZpbGUiPwoKTWNwUHJvZmlsZRIMCgRuYW1lGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEg4KBnNjb3BlcxgDIAMoCSJqCgdNY3BUb29sEgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSFwoPcmVxdWlyZWRfc2NvcGVzGAMgAygJEhEKCXBlcm1pdHRlZBgEIAEoCBIQCghjYXRlZ29yeRgFIAEoCSKCAQoNTWNwQ29ubmVjdGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg4KBnNjb3BlcxgDIAMoCRINCgV0b29scxgEIAMoCRIOCgZsZWdhY3kYBSABKAgSEgoKZXhwaXJlc19hdBgGIAEoCRIUCgxsYXN0X3VzZWRfYXQYByABKAkiOQocUmVzdHJpY3RNY3BDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRINCgV0b29scxgCIAMoCSIfCh1SZXN0cmljdE1jcENvbm5lY3Rpb25SZXNwb25zZSKDAQoIQXBpVG9rZW4SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdzZXJ2aWNlGAMgASgIEg4KBnNjb3BlcxgEIAMoCRISCgpleHBpcmVzX2F0GAUgASgJEhQKDGxhc3RfdXNlZF9hdBgGIAEoCRISCgpjcmVhdGVkX2F0GAcgASgJIhYKFExpc3RBcGlUb2tlbnNSZXF1ZXN0InsKFUxpc3RBcGlUb2tlbnNSZXNwb25zZRImCgZ0b2tlbnMYASADKAsyFi53b3JtYXRpb24udjEuQXBpVG9rZW4SGAoQYXZhaWxhYmxlX3Njb3BlcxgCIAMoCRIgChhjYW5faXNzdWVfc2VydmljZV90b2tlbnMYAyABKAgiWQoUSXNzdWVBcGlUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIPCgdzZXJ2aWNlGAIgASgIEg4KBnNjb3BlcxgDIAMoCRISCgpleHBpcmVzX2F0GAQgASgJIlAKFUlzc3VlQXBpVG9rZW5SZXNwb25zZRIoCghtZXRhZGF0YRgBIAEoCzIWLndvcm1hdGlvbi52MS5BcGlUb2tlbhINCgV0b2tlbhgCIAEoCSIjChVSZXZva2VBcGlUb2tlblJlcXVlc3QSCgoCaWQYASABKAkiGAoWUmV2b2tlQXBpVG9rZW5SZXNwb25zZSKQAQoEVXNlchIKCgJpZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSEQoJdGVuYW50X2lkGAQgASgJEgwKBHJvbGUYBSABKAkSEwoLc3VwZXJfYWRtaW4YBiABKAgSIQoZdGVuYW50X3NlbGVjdGlvbl9yZXF1aXJlZBgHIAEoCCJICgxMb2dpblJlcXVlc3QSDQoFZW1haWwYASABKAkSEAoIcGFzc3dvcmQYAiABKAkSFwoPYnJvd3Nlcl9zZXNzaW9uGAMgASgIImMKDUxvZ2luUmVzcG9uc2USDQoFdG9rZW4YASABKAkSIAoEdXNlchgCIAEoCzISLndvcm1hdGlvbi52MS5Vc2VyEiEKGXRlbmFudF9zZWxlY3Rpb25fcmVxdWlyZWQYAyABKAgiIgoNTG9nb3V0UmVxdWVzdBIRCglkZXZpY2VfaWQYASABKAkiEAoOTG9nb3V0UmVzcG9uc2UiFwoVR2V0Q3VycmVudFVzZXJSZXF1ZXN0IjoKFkdldEN1cnJlbnRVc2VyUmVzcG9uc2USIAoEdXNlchgBIAEoCzISLndvcm1hdGlvbi52MS5Vc2VyMvAMCgtBdXRoU2VydmljZRJbCg5HZXRTZXR1cFN0YXR1cxIjLndvcm1hdGlvbi52MS5HZXRTZXR1cFN0YXR1c1JlcXVlc3QaJC53b3JtYXRpb24udjEuR2V0U2V0dXBTdGF0dXNSZXNwb25zZRJhChBDcmVhdGVGaXJzdEFkbWluEiUud29ybWF0aW9uLnYxLkNyZWF0ZUZpcnN0QWRtaW5SZXF1ZXN0GiYud29ybWF0aW9uLnYxLkNyZWF0ZUZpcnN0QWRtaW5SZXNwb25zZRJACgVMb2dpbhIaLndvcm1hdGlvbi52MS5Mb2dpblJlcXVlc3QaGy53b3JtYXRpb24udjEuTG9naW5SZXNwb25zZRJkChFCZWdpblBhc3NrZXlMb2dpbhImLndvcm1hdGlvbi52MS5CZWdpblBhc3NrZXlMb2dpblJlcXVlc3QaJy53b3JtYXRpb24udjEuQmVnaW5QYXNza2V5TG9naW5SZXNwb25zZRJnChJGaW5pc2hQYXNza2V5TG9naW4SJy53b3JtYXRpb24udjEuRmluaXNoUGFzc2tleUxvZ2luUmVxdWVzdBooLndvcm1hdGlvbi52MS5GaW5pc2hQYXNza2V5TG9naW5SZXNwb25zZRJVCgxMaXN0UGFzc2tleXMSIS53b3JtYXRpb24udjEuTGlzdFBhc3NrZXlzUmVxdWVzdBoiLndvcm1hdGlvbi52MS5MaXN0UGFzc2tleXNSZXNwb25zZRJ5ChhCZWdpblBhc3NrZXlSZWdpc3RyYXRpb24SLS53b3JtYXRpb24udjEuQmVnaW5QYXNza2V5UmVnaXN0cmF0aW9uUmVxdWVzdBouLndvcm1hdGlvbi52MS5CZWdpblBhc3NrZXlSZWdpc3RyYXRpb25SZXNwb25zZRJ8ChlGaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uEi4ud29ybWF0aW9uLnYxLkZpbmlzaFBhc3NrZXlSZWdpc3RyYXRpb25SZXF1ZXN0Gi8ud29ybWF0aW9uLnYxLkZpbmlzaFBhc3NrZXlSZWdpc3RyYXRpb25SZXNwb25zZRJYCg1SZW5hbWVQYXNza2V5EiIud29ybWF0aW9uLnYxLlJlbmFtZVBhc3NrZXlSZXF1ZXN0GiMud29ybWF0aW9uLnYxLlJlbmFtZVBhc3NrZXlSZXNwb25zZRJYCg1SZW1vdmVQYXNza2V5EiIud29ybWF0aW9uLnYxLlJlbW92ZVBhc3NrZXlSZXF1ZXN0GiMud29ybWF0aW9uLnYxLlJlbW92ZVBhc3NrZXlSZXNwb25zZRJDCgZMb2dvdXQSGy53b3JtYXRpb24udjEuTG9nb3V0UmVxdWVzdBocLndvcm1hdGlvbi52MS5Mb2dvdXRSZXNwb25zZRJbCg5HZXRDdXJyZW50VXNlchIjLndvcm1hdGlvbi52MS5HZXRDdXJyZW50VXNlclJlcXVlc3QaJC53b3JtYXRpb24udjEuR2V0Q3VycmVudFVzZXJSZXNwb25zZRJYCg1MaXN0QXBpVG9rZW5zEiIud29ybWF0aW9uLnYxLkxpc3RBcGlUb2tlbnNSZXF1ZXN0GiMud29ybWF0aW9uLnYxLkxpc3RBcGlUb2tlbnNSZXNwb25zZRJnChJMaXN0TWNwQ29ubmVjdGlvbnMSJy53b3JtYXRpb24udjEuTGlzdE1jcENvbm5lY3Rpb25zUmVxdWVzdBooLndvcm1hdGlvbi52MS5MaXN0TWNwQ29ubmVjdGlvbnNSZXNwb25zZRJwChVSZXN0cmljdE1jcENvbm5lY3Rpb24SKi53b3JtYXRpb24udjEuUmVzdHJpY3RNY3BDb25uZWN0aW9uUmVxdWVzdBorLndvcm1hdGlvbi52MS5SZXN0cmljdE1jcENvbm5lY3Rpb25SZXNwb25zZRJYCg1Jc3N1ZUFwaVRva2VuEiIud29ybWF0aW9uLnYxLklzc3VlQXBpVG9rZW5SZXF1ZXN0GiMud29ybWF0aW9uLnYxLklzc3VlQXBpVG9rZW5SZXNwb25zZRJbCg5SZXZva2VBcGlUb2tlbhIjLndvcm1hdGlvbi52MS5SZXZva2VBcGlUb2tlblJlcXVlc3QaJC53b3JtYXRpb24udjEuUmV2b2tlQXBpVG9rZW5SZXNwb25zZWIGcHJvdG8z");
+
+/**
+ * Options and credentials use the browser WebAuthn JSON representation.
+ *
+ * @generated from message wormation.v1.BeginPasskeyLoginRequest
+ */
+export type BeginPasskeyLoginRequest = Message<"wormation.v1.BeginPasskeyLoginRequest"> & {
+};
+
+/**
+ * Describes the message wormation.v1.BeginPasskeyLoginRequest.
+ * Use `create(BeginPasskeyLoginRequestSchema)` to create a new message.
+ */
+export const BeginPasskeyLoginRequestSchema: GenMessage<BeginPasskeyLoginRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 0);
+
+/**
+ * @generated from message wormation.v1.BeginPasskeyLoginResponse
+ */
+export type BeginPasskeyLoginResponse = Message<"wormation.v1.BeginPasskeyLoginResponse"> & {
+  /**
+   * @generated from field: string attempt_id = 1;
+   */
+  attemptId: string;
+
+  /**
+   * @generated from field: string options_json = 2;
+   */
+  optionsJson: string;
+};
+
+/**
+ * Describes the message wormation.v1.BeginPasskeyLoginResponse.
+ * Use `create(BeginPasskeyLoginResponseSchema)` to create a new message.
+ */
+export const BeginPasskeyLoginResponseSchema: GenMessage<BeginPasskeyLoginResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 1);
+
+/**
+ * @generated from message wormation.v1.FinishPasskeyLoginRequest
+ */
+export type FinishPasskeyLoginRequest = Message<"wormation.v1.FinishPasskeyLoginRequest"> & {
+  /**
+   * @generated from field: string attempt_id = 1;
+   */
+  attemptId: string;
+
+  /**
+   * @generated from field: string credential_json = 2;
+   */
+  credentialJson: string;
+};
+
+/**
+ * Describes the message wormation.v1.FinishPasskeyLoginRequest.
+ * Use `create(FinishPasskeyLoginRequestSchema)` to create a new message.
+ */
+export const FinishPasskeyLoginRequestSchema: GenMessage<FinishPasskeyLoginRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 2);
+
+/**
+ * @generated from message wormation.v1.FinishPasskeyLoginResponse
+ */
+export type FinishPasskeyLoginResponse = Message<"wormation.v1.FinishPasskeyLoginResponse"> & {
+  /**
+   * Cookie session only. The token field is always empty.
+   *
+   * @generated from field: wormation.v1.LoginResponse login = 1;
+   */
+  login?: LoginResponse | undefined;
+};
+
+/**
+ * Describes the message wormation.v1.FinishPasskeyLoginResponse.
+ * Use `create(FinishPasskeyLoginResponseSchema)` to create a new message.
+ */
+export const FinishPasskeyLoginResponseSchema: GenMessage<FinishPasskeyLoginResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 3);
+
+/**
+ * @generated from message wormation.v1.Passkey
+ */
+export type Passkey = Message<"wormation.v1.Passkey"> & {
+  /**
+   * Internal management ID, distinct from the WebAuthn credential ID.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string created_at = 3;
+   */
+  createdAt: string;
+
+  /**
+   * @generated from field: string last_used_at = 4;
+   */
+  lastUsedAt: string;
+
+  /**
+   * @generated from field: bool current = 5;
+   */
+  current: boolean;
+};
+
+/**
+ * Describes the message wormation.v1.Passkey.
+ * Use `create(PasskeySchema)` to create a new message.
+ */
+export const PasskeySchema: GenMessage<Passkey> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 4);
+
+/**
+ * @generated from message wormation.v1.ListPasskeysRequest
+ */
+export type ListPasskeysRequest = Message<"wormation.v1.ListPasskeysRequest"> & {
+};
+
+/**
+ * Describes the message wormation.v1.ListPasskeysRequest.
+ * Use `create(ListPasskeysRequestSchema)` to create a new message.
+ */
+export const ListPasskeysRequestSchema: GenMessage<ListPasskeysRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 5);
+
+/**
+ * @generated from message wormation.v1.ListPasskeysResponse
+ */
+export type ListPasskeysResponse = Message<"wormation.v1.ListPasskeysResponse"> & {
+  /**
+   * @generated from field: repeated wormation.v1.Passkey passkeys = 1;
+   */
+  passkeys: Passkey[];
+
+  /**
+   * @generated from field: bool can_register = 2;
+   */
+  canRegister: boolean;
+};
+
+/**
+ * Describes the message wormation.v1.ListPasskeysResponse.
+ * Use `create(ListPasskeysResponseSchema)` to create a new message.
+ */
+export const ListPasskeysResponseSchema: GenMessage<ListPasskeysResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 6);
+
+/**
+ * @generated from message wormation.v1.BeginPasskeyRegistrationRequest
+ */
+export type BeginPasskeyRegistrationRequest = Message<"wormation.v1.BeginPasskeyRegistrationRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string password = 2;
+   */
+  password: string;
+};
+
+/**
+ * Describes the message wormation.v1.BeginPasskeyRegistrationRequest.
+ * Use `create(BeginPasskeyRegistrationRequestSchema)` to create a new message.
+ */
+export const BeginPasskeyRegistrationRequestSchema: GenMessage<BeginPasskeyRegistrationRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 7);
+
+/**
+ * @generated from message wormation.v1.BeginPasskeyRegistrationResponse
+ */
+export type BeginPasskeyRegistrationResponse = Message<"wormation.v1.BeginPasskeyRegistrationResponse"> & {
+  /**
+   * @generated from field: string attempt_id = 1;
+   */
+  attemptId: string;
+
+  /**
+   * @generated from field: string options_json = 2;
+   */
+  optionsJson: string;
+};
+
+/**
+ * Describes the message wormation.v1.BeginPasskeyRegistrationResponse.
+ * Use `create(BeginPasskeyRegistrationResponseSchema)` to create a new message.
+ */
+export const BeginPasskeyRegistrationResponseSchema: GenMessage<BeginPasskeyRegistrationResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 8);
+
+/**
+ * @generated from message wormation.v1.FinishPasskeyRegistrationRequest
+ */
+export type FinishPasskeyRegistrationRequest = Message<"wormation.v1.FinishPasskeyRegistrationRequest"> & {
+  /**
+   * @generated from field: string attempt_id = 1;
+   */
+  attemptId: string;
+
+  /**
+   * @generated from field: string credential_json = 2;
+   */
+  credentialJson: string;
+};
+
+/**
+ * Describes the message wormation.v1.FinishPasskeyRegistrationRequest.
+ * Use `create(FinishPasskeyRegistrationRequestSchema)` to create a new message.
+ */
+export const FinishPasskeyRegistrationRequestSchema: GenMessage<FinishPasskeyRegistrationRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 9);
+
+/**
+ * @generated from message wormation.v1.FinishPasskeyRegistrationResponse
+ */
+export type FinishPasskeyRegistrationResponse = Message<"wormation.v1.FinishPasskeyRegistrationResponse"> & {
+};
+
+/**
+ * Describes the message wormation.v1.FinishPasskeyRegistrationResponse.
+ * Use `create(FinishPasskeyRegistrationResponseSchema)` to create a new message.
+ */
+export const FinishPasskeyRegistrationResponseSchema: GenMessage<FinishPasskeyRegistrationResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 10);
+
+/**
+ * @generated from message wormation.v1.RenamePasskeyRequest
+ */
+export type RenamePasskeyRequest = Message<"wormation.v1.RenamePasskeyRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string password = 3;
+   */
+  password: string;
+};
+
+/**
+ * Describes the message wormation.v1.RenamePasskeyRequest.
+ * Use `create(RenamePasskeyRequestSchema)` to create a new message.
+ */
+export const RenamePasskeyRequestSchema: GenMessage<RenamePasskeyRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 11);
+
+/**
+ * @generated from message wormation.v1.RenamePasskeyResponse
+ */
+export type RenamePasskeyResponse = Message<"wormation.v1.RenamePasskeyResponse"> & {
+};
+
+/**
+ * Describes the message wormation.v1.RenamePasskeyResponse.
+ * Use `create(RenamePasskeyResponseSchema)` to create a new message.
+ */
+export const RenamePasskeyResponseSchema: GenMessage<RenamePasskeyResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 12);
+
+/**
+ * @generated from message wormation.v1.RemovePasskeyRequest
+ */
+export type RemovePasskeyRequest = Message<"wormation.v1.RemovePasskeyRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string password = 2;
+   */
+  password: string;
+};
+
+/**
+ * Describes the message wormation.v1.RemovePasskeyRequest.
+ * Use `create(RemovePasskeyRequestSchema)` to create a new message.
+ */
+export const RemovePasskeyRequestSchema: GenMessage<RemovePasskeyRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 13);
+
+/**
+ * @generated from message wormation.v1.RemovePasskeyResponse
+ */
+export type RemovePasskeyResponse = Message<"wormation.v1.RemovePasskeyResponse"> & {
+  /**
+   * @generated from field: bool signed_out = 1;
+   */
+  signedOut: boolean;
+};
+
+/**
+ * Describes the message wormation.v1.RemovePasskeyResponse.
+ * Use `create(RemovePasskeyResponseSchema)` to create a new message.
+ */
+export const RemovePasskeyResponseSchema: GenMessage<RemovePasskeyResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 14);
 
 /**
  * @generated from message wormation.v1.GetSetupStatusRequest
@@ -23,7 +333,7 @@ export type GetSetupStatusRequest = Message<"wormation.v1.GetSetupStatusRequest"
  * Use `create(GetSetupStatusRequestSchema)` to create a new message.
  */
 export const GetSetupStatusRequestSchema: GenMessage<GetSetupStatusRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 0);
+  messageDesc(file_wormation_v1_auth, 15);
 
 /**
  * @generated from message wormation.v1.GetSetupStatusResponse
@@ -40,7 +350,7 @@ export type GetSetupStatusResponse = Message<"wormation.v1.GetSetupStatusRespons
  * Use `create(GetSetupStatusResponseSchema)` to create a new message.
  */
 export const GetSetupStatusResponseSchema: GenMessage<GetSetupStatusResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 1);
+  messageDesc(file_wormation_v1_auth, 16);
 
 /**
  * @generated from message wormation.v1.CreateFirstAdminRequest
@@ -62,7 +372,7 @@ export type CreateFirstAdminRequest = Message<"wormation.v1.CreateFirstAdminRequ
  * Use `create(CreateFirstAdminRequestSchema)` to create a new message.
  */
 export const CreateFirstAdminRequestSchema: GenMessage<CreateFirstAdminRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 2);
+  messageDesc(file_wormation_v1_auth, 17);
 
 /**
  * @generated from message wormation.v1.CreateFirstAdminResponse
@@ -75,7 +385,7 @@ export type CreateFirstAdminResponse = Message<"wormation.v1.CreateFirstAdminRes
  * Use `create(CreateFirstAdminResponseSchema)` to create a new message.
  */
 export const CreateFirstAdminResponseSchema: GenMessage<CreateFirstAdminResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 3);
+  messageDesc(file_wormation_v1_auth, 18);
 
 /**
  * @generated from message wormation.v1.ListMcpConnectionsRequest
@@ -88,7 +398,7 @@ export type ListMcpConnectionsRequest = Message<"wormation.v1.ListMcpConnections
  * Use `create(ListMcpConnectionsRequestSchema)` to create a new message.
  */
 export const ListMcpConnectionsRequestSchema: GenMessage<ListMcpConnectionsRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 4);
+  messageDesc(file_wormation_v1_auth, 19);
 
 /**
  * @generated from message wormation.v1.ListMcpConnectionsResponse
@@ -120,7 +430,7 @@ export type ListMcpConnectionsResponse = Message<"wormation.v1.ListMcpConnection
  * Use `create(ListMcpConnectionsResponseSchema)` to create a new message.
  */
 export const ListMcpConnectionsResponseSchema: GenMessage<ListMcpConnectionsResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 5);
+  messageDesc(file_wormation_v1_auth, 20);
 
 /**
  * @generated from message wormation.v1.McpProfile
@@ -147,7 +457,7 @@ export type McpProfile = Message<"wormation.v1.McpProfile"> & {
  * Use `create(McpProfileSchema)` to create a new message.
  */
 export const McpProfileSchema: GenMessage<McpProfile> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 6);
+  messageDesc(file_wormation_v1_auth, 21);
 
 /**
  * @generated from message wormation.v1.McpTool
@@ -184,7 +494,7 @@ export type McpTool = Message<"wormation.v1.McpTool"> & {
  * Use `create(McpToolSchema)` to create a new message.
  */
 export const McpToolSchema: GenMessage<McpTool> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 7);
+  messageDesc(file_wormation_v1_auth, 22);
 
 /**
  * @generated from message wormation.v1.McpConnection
@@ -231,7 +541,7 @@ export type McpConnection = Message<"wormation.v1.McpConnection"> & {
  * Use `create(McpConnectionSchema)` to create a new message.
  */
 export const McpConnectionSchema: GenMessage<McpConnection> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 8);
+  messageDesc(file_wormation_v1_auth, 23);
 
 /**
  * @generated from message wormation.v1.RestrictMcpConnectionRequest
@@ -253,7 +563,7 @@ export type RestrictMcpConnectionRequest = Message<"wormation.v1.RestrictMcpConn
  * Use `create(RestrictMcpConnectionRequestSchema)` to create a new message.
  */
 export const RestrictMcpConnectionRequestSchema: GenMessage<RestrictMcpConnectionRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 9);
+  messageDesc(file_wormation_v1_auth, 24);
 
 /**
  * @generated from message wormation.v1.RestrictMcpConnectionResponse
@@ -266,7 +576,7 @@ export type RestrictMcpConnectionResponse = Message<"wormation.v1.RestrictMcpCon
  * Use `create(RestrictMcpConnectionResponseSchema)` to create a new message.
  */
 export const RestrictMcpConnectionResponseSchema: GenMessage<RestrictMcpConnectionResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 10);
+  messageDesc(file_wormation_v1_auth, 25);
 
 /**
  * @generated from message wormation.v1.ApiToken
@@ -313,7 +623,7 @@ export type ApiToken = Message<"wormation.v1.ApiToken"> & {
  * Use `create(ApiTokenSchema)` to create a new message.
  */
 export const ApiTokenSchema: GenMessage<ApiToken> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 11);
+  messageDesc(file_wormation_v1_auth, 26);
 
 /**
  * @generated from message wormation.v1.ListApiTokensRequest
@@ -326,7 +636,7 @@ export type ListApiTokensRequest = Message<"wormation.v1.ListApiTokensRequest"> 
  * Use `create(ListApiTokensRequestSchema)` to create a new message.
  */
 export const ListApiTokensRequestSchema: GenMessage<ListApiTokensRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 12);
+  messageDesc(file_wormation_v1_auth, 27);
 
 /**
  * @generated from message wormation.v1.ListApiTokensResponse
@@ -353,7 +663,7 @@ export type ListApiTokensResponse = Message<"wormation.v1.ListApiTokensResponse"
  * Use `create(ListApiTokensResponseSchema)` to create a new message.
  */
 export const ListApiTokensResponseSchema: GenMessage<ListApiTokensResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 13);
+  messageDesc(file_wormation_v1_auth, 28);
 
 /**
  * @generated from message wormation.v1.IssueApiTokenRequest
@@ -387,7 +697,7 @@ export type IssueApiTokenRequest = Message<"wormation.v1.IssueApiTokenRequest"> 
  * Use `create(IssueApiTokenRequestSchema)` to create a new message.
  */
 export const IssueApiTokenRequestSchema: GenMessage<IssueApiTokenRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 14);
+  messageDesc(file_wormation_v1_auth, 29);
 
 /**
  * @generated from message wormation.v1.IssueApiTokenResponse
@@ -411,7 +721,7 @@ export type IssueApiTokenResponse = Message<"wormation.v1.IssueApiTokenResponse"
  * Use `create(IssueApiTokenResponseSchema)` to create a new message.
  */
 export const IssueApiTokenResponseSchema: GenMessage<IssueApiTokenResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 15);
+  messageDesc(file_wormation_v1_auth, 30);
 
 /**
  * @generated from message wormation.v1.RevokeApiTokenRequest
@@ -428,7 +738,7 @@ export type RevokeApiTokenRequest = Message<"wormation.v1.RevokeApiTokenRequest"
  * Use `create(RevokeApiTokenRequestSchema)` to create a new message.
  */
 export const RevokeApiTokenRequestSchema: GenMessage<RevokeApiTokenRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 16);
+  messageDesc(file_wormation_v1_auth, 31);
 
 /**
  * @generated from message wormation.v1.RevokeApiTokenResponse
@@ -441,7 +751,7 @@ export type RevokeApiTokenResponse = Message<"wormation.v1.RevokeApiTokenRespons
  * Use `create(RevokeApiTokenResponseSchema)` to create a new message.
  */
 export const RevokeApiTokenResponseSchema: GenMessage<RevokeApiTokenResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 17);
+  messageDesc(file_wormation_v1_auth, 32);
 
 /**
  * @generated from message wormation.v1.User
@@ -488,7 +798,7 @@ export type User = Message<"wormation.v1.User"> & {
  * Use `create(UserSchema)` to create a new message.
  */
 export const UserSchema: GenMessage<User> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 18);
+  messageDesc(file_wormation_v1_auth, 33);
 
 /**
  * @generated from message wormation.v1.LoginRequest
@@ -517,7 +827,7 @@ export type LoginRequest = Message<"wormation.v1.LoginRequest"> & {
  * Use `create(LoginRequestSchema)` to create a new message.
  */
 export const LoginRequestSchema: GenMessage<LoginRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 19);
+  messageDesc(file_wormation_v1_auth, 34);
 
 /**
  * @generated from message wormation.v1.LoginResponse
@@ -546,7 +856,7 @@ export type LoginResponse = Message<"wormation.v1.LoginResponse"> & {
  * Use `create(LoginResponseSchema)` to create a new message.
  */
 export const LoginResponseSchema: GenMessage<LoginResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 20);
+  messageDesc(file_wormation_v1_auth, 35);
 
 /**
  * @generated from message wormation.v1.LogoutRequest
@@ -565,7 +875,7 @@ export type LogoutRequest = Message<"wormation.v1.LogoutRequest"> & {
  * Use `create(LogoutRequestSchema)` to create a new message.
  */
 export const LogoutRequestSchema: GenMessage<LogoutRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 21);
+  messageDesc(file_wormation_v1_auth, 36);
 
 /**
  * @generated from message wormation.v1.LogoutResponse
@@ -578,7 +888,7 @@ export type LogoutResponse = Message<"wormation.v1.LogoutResponse"> & {
  * Use `create(LogoutResponseSchema)` to create a new message.
  */
 export const LogoutResponseSchema: GenMessage<LogoutResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 22);
+  messageDesc(file_wormation_v1_auth, 37);
 
 /**
  * @generated from message wormation.v1.GetCurrentUserRequest
@@ -591,7 +901,7 @@ export type GetCurrentUserRequest = Message<"wormation.v1.GetCurrentUserRequest"
  * Use `create(GetCurrentUserRequestSchema)` to create a new message.
  */
 export const GetCurrentUserRequestSchema: GenMessage<GetCurrentUserRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 23);
+  messageDesc(file_wormation_v1_auth, 38);
 
 /**
  * @generated from message wormation.v1.GetCurrentUserResponse
@@ -608,7 +918,7 @@ export type GetCurrentUserResponse = Message<"wormation.v1.GetCurrentUserRespons
  * Use `create(GetCurrentUserResponseSchema)` to create a new message.
  */
 export const GetCurrentUserResponseSchema: GenMessage<GetCurrentUserResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 24);
+  messageDesc(file_wormation_v1_auth, 39);
 
 /**
  * Local login, browser sessions and scoped API tokens.
@@ -639,6 +949,62 @@ export const AuthService: GenService<{
     methodKind: "unary";
     input: typeof LoginRequestSchema;
     output: typeof LoginResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.AuthService.BeginPasskeyLogin
+   */
+  beginPasskeyLogin: {
+    methodKind: "unary";
+    input: typeof BeginPasskeyLoginRequestSchema;
+    output: typeof BeginPasskeyLoginResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.AuthService.FinishPasskeyLogin
+   */
+  finishPasskeyLogin: {
+    methodKind: "unary";
+    input: typeof FinishPasskeyLoginRequestSchema;
+    output: typeof FinishPasskeyLoginResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.AuthService.ListPasskeys
+   */
+  listPasskeys: {
+    methodKind: "unary";
+    input: typeof ListPasskeysRequestSchema;
+    output: typeof ListPasskeysResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.AuthService.BeginPasskeyRegistration
+   */
+  beginPasskeyRegistration: {
+    methodKind: "unary";
+    input: typeof BeginPasskeyRegistrationRequestSchema;
+    output: typeof BeginPasskeyRegistrationResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.AuthService.FinishPasskeyRegistration
+   */
+  finishPasskeyRegistration: {
+    methodKind: "unary";
+    input: typeof FinishPasskeyRegistrationRequestSchema;
+    output: typeof FinishPasskeyRegistrationResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.AuthService.RenamePasskey
+   */
+  renamePasskey: {
+    methodKind: "unary";
+    input: typeof RenamePasskeyRequestSchema;
+    output: typeof RenamePasskeyResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.AuthService.RemovePasskey
+   */
+  removePasskey: {
+    methodKind: "unary";
+    input: typeof RemovePasskeyRequestSchema;
+    output: typeof RemovePasskeyResponseSchema;
   },
   /**
    * @generated from rpc wormation.v1.AuthService.Logout

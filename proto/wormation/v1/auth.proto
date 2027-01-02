@@ -7,6 +7,13 @@ service AuthService {
   rpc GetSetupStatus(GetSetupStatusRequest) returns (GetSetupStatusResponse);
   rpc CreateFirstAdmin(CreateFirstAdminRequest) returns (CreateFirstAdminResponse);
   rpc Login(LoginRequest) returns (LoginResponse);
+  rpc BeginPasskeyLogin(BeginPasskeyLoginRequest) returns (BeginPasskeyLoginResponse);
+  rpc FinishPasskeyLogin(FinishPasskeyLoginRequest) returns (FinishPasskeyLoginResponse);
+  rpc ListPasskeys(ListPasskeysRequest) returns (ListPasskeysResponse);
+  rpc BeginPasskeyRegistration(BeginPasskeyRegistrationRequest) returns (BeginPasskeyRegistrationResponse);
+  rpc FinishPasskeyRegistration(FinishPasskeyRegistrationRequest) returns (FinishPasskeyRegistrationResponse);
+  rpc RenamePasskey(RenamePasskeyRequest) returns (RenamePasskeyResponse);
+  rpc RemovePasskey(RemovePasskeyRequest) returns (RemovePasskeyResponse);
   rpc Logout(LogoutRequest) returns (LogoutResponse);
   rpc GetCurrentUser(GetCurrentUserRequest) returns (GetCurrentUserResponse);
   rpc ListApiTokens(ListApiTokensRequest) returns (ListApiTokensResponse);
@@ -14,6 +21,60 @@ service AuthService {
   rpc RestrictMcpConnection(RestrictMcpConnectionRequest) returns (RestrictMcpConnectionResponse);
   rpc IssueApiToken(IssueApiTokenRequest) returns (IssueApiTokenResponse);
   rpc RevokeApiToken(RevokeApiTokenRequest) returns (RevokeApiTokenResponse);
+}
+
+// Options and credentials use the browser WebAuthn JSON representation.
+message BeginPasskeyLoginRequest {}
+message BeginPasskeyLoginResponse {
+  string attempt_id = 1;
+  string options_json = 2;
+}
+message FinishPasskeyLoginRequest {
+  string attempt_id = 1;
+  string credential_json = 2;
+}
+message FinishPasskeyLoginResponse {
+  // Cookie session only. The token field is always empty.
+  LoginResponse login = 1;
+}
+message Passkey {
+  // Internal management ID, distinct from the WebAuthn credential ID.
+  string id = 1;
+  string name = 2;
+  string created_at = 3;
+  string last_used_at = 4;
+  bool current = 5;
+}
+message ListPasskeysRequest {}
+message ListPasskeysResponse {
+  repeated Passkey passkeys = 1;
+  bool can_register = 2;
+}
+message BeginPasskeyRegistrationRequest {
+  string name = 1;
+  string password = 2;
+}
+message BeginPasskeyRegistrationResponse {
+  string attempt_id = 1;
+  string options_json = 2;
+}
+message FinishPasskeyRegistrationRequest {
+  string attempt_id = 1;
+  string credential_json = 2;
+}
+message FinishPasskeyRegistrationResponse {}
+message RenamePasskeyRequest {
+  string id = 1;
+  string name = 2;
+  string password = 3;
+}
+message RenamePasskeyResponse {}
+message RemovePasskeyRequest {
+  string id = 1;
+  string password = 2;
+}
+message RemovePasskeyResponse {
+  bool signed_out = 1;
 }
 
 message GetSetupStatusRequest {}
