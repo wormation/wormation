@@ -176,7 +176,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(162)
+  expect(all).toHaveLength(163)
   expect(all).toEqual(expect.arrayContaining([
     'list_kv_keys', 'get_kv_key', 'set_kv_key', 'delete_kv_key',
     'set_environment_protection', 'set_environment_variable',
@@ -187,7 +187,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
     'discard_package_draft', 'list_package_deployments', 'review_package_update', 'update_package',
     'begin_grpc_reflection', 'get_grpc_reflection', 'list_native_references', 'purge_archived_flows', 'review_plugin_credentials',
     'list_dashboards', 'get_dashboard', 'query_dashboard_panel', 'get_dashboard_query_result',
-    'save_dashboard', 'delete_dashboard', 'preview_dashboard_panel']))
+    'query_dashboard_kv_panels', 'save_dashboard', 'delete_dashboard', 'preview_dashboard_panel']))
   await expect(authorize).toBeDisabled()
   await admin.check()
   await expect(authorize).toBeDisabled()
